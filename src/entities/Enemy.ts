@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { CFG, EnemyKind } from '../config';
+import { CFG, EnemyKind, type MinionSpec } from '../config';
 
 // 敌人：三种小怪 + Boss，各有特征化前摇提示
 export class Enemy {
@@ -110,7 +110,7 @@ export class Enemy {
     // 攻击判定
     if (time > this.nextAtk && dist < this.attackRange()) {
       this.winding = true;
-      const windup = this.isBoss ? 500 : (spec as any).windup;
+      const windup = this.isBoss ? 500 : (spec as MinionSpec).windup;
       this.windupUntil = time + windup;
     }
 
@@ -120,7 +120,7 @@ export class Enemy {
 
   private attackRange(): number {
     if (this.isBoss) return 120;
-    return (CFG.enemies[this.kind as EnemyKind] as any).atkRange;
+    return (CFG.enemies[this.kind as EnemyKind] as MinionSpec).atkRange;
   }
 
   private drawTelegraph(angle: number) {
@@ -177,19 +177,12 @@ export class Enemy {
       // 近战：扇形命中由 GameScene 的近战判定统一处理，这里发信号
       this.onShoot?.(this.x, this.y, angle, 0, this.damage, 'melee_swing');
     }
-    this.nextAtk = time + (spec as any).cd;
+    this.nextAtk = time + (spec as MinionSpec).cd;
   }
 
   private spawnShockwave(x: number, y: number, radius: number) {
     const ring = this.scene.add.circle(x, y, 8, 0xff4444, 0.35).setStrokeStyle(3, 0xff6666, 0.9).setDepth(14);
-    this.scene.tweens.add({
-      targets: ring,
-      radius,
-      alpha: 0,
-      duration: 350,
-      onUpdate: (t) => { ring.setRadius((t.targets[0] as any).radius); },
-      onComplete: () => ring.destroy(),
-    });
+    this.scene.tweens.add({ targets: ring, radius, alpha: 0, duration: 350, onComplete: () => ring.destroy() });
   }
 
   takeDamage(dmg: number) {

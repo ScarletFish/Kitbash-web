@@ -11,7 +11,7 @@ import {
 } from '../weapon/types';
 import { getBasic, getHeavy, getQ, getE } from '../weapon/skills';
 import { partTexKey } from '../weapon/partTextures';
-import { rollGoods, refreshCost, partSellValue, gemSellValue, type ShopItem } from '../weapon/shop';
+import { rollGoods, refreshCost, partSellValue, gemSellValue, purchase, type ShopItem, type PurchaseInput } from '../weapon/shop';
 
 const P = CFG.palette;
 
@@ -546,17 +546,25 @@ export class OverlayUI extends Phaser.Scene {
       this.goodsLayer!.add(pixelText(this, x + 140, y + 64, '购买', 16, '#c8ffe0').setOrigin(0.5));
       const zone = this.add.zone(x + 140, y + 64, 72, 24).setInteractive({ useHandCursor: true });
       zone.on('pointerdown', () => {
-        if (gameState.gold < item.price) { this.shopTip('金币不足'); return; }
-        gameState.gold -= item.price;
-        if (item.kind === 'potion') gameState.heal(8);
-        else if (item.kind === 'gem') weaponState.inv.addGem(item.gem!);
-        else {
-          const slot = PART_SLOTS[Math.floor(Math.random() * 4)];
-          weaponState.inv.addPart({
-            id: Date.now(), weapon: weaponState.weaponType, slot,
-            statValue: 5, socketCount: 1, gems: [null, null, null, null], isInitial: false,
-          });
+        const inv = weaponState.inv;
+        const input: PurchaseInput = {
+          item,
+          gold: gameState.gold,
+          weaponType: weaponState.weaponType,
+          layer: gameState.layer,
+          partBagFull: !inv.parts.includes(null),
+          gemBagFull: !inv.gems.includes(null),
+        };
+        const result = purchase(input);
+        if (!result.ok) {
+          this.shopTip(result.reason === 'insufficient_gold' ? '金币不足' : '背包已满');
+          return;
         }
+        gameState.gold += result.goldDelta;
+        const a = result.artifact!;
+        if (a.kind === 'potion' && a.potionHeal) gameState.heal(a.potionHeal);
+        if (a.kind === 'gem' && a.gem != null) inv.addGem(a.gem);
+        if (a.kind === 'part' && a.part != null) inv.addPart(a.part);
         weaponState.recalc();
         this.queueRefresh();
         this.shopTip('购买成功！');

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   getBasic, getHeavy, getQ, getE, chargeMultiplier, techMaxForLayer,
+  MoveKind,
 } from '../src/weapon/skills.ts';
 import { WeaponType as W } from '../src/weapon/types.ts';
 
@@ -78,4 +79,34 @@ test('Q技能均为增益，消耗技力10', () => {
     assert.ok(['damage', 'aspd', 'crack'].includes(q.buff));
     assert.ok(q.duration >= 20000);
   }
+});
+
+// -------- MoveKind 枚举完整性（审计第三步：枚举化） --------
+
+test('MoveKind 枚举值完整覆盖 MoveDef，无遗漏、无重复', () => {
+  const allMoves = [];
+  for (const w of [W.KnightSword, W.Spear, W.Axe]) {
+    allMoves.push(getBasic(w), getHeavy(w), getE(w));
+  }
+  const kinds = new Set(allMoves.map(m => m.kind));
+  // 9 个 MoveDef（3×Basic + 3×Heavy + 3×E），每个应有独特 kind
+  assert.equal(kinds.size, 9, `9 种招式应映射 9 个唯一 kind，实际 ${kinds.size}`);
+  // 所有 kind 必须是 MoveKind 枚举合法值
+  const legal = new Set(Object.values(MoveKind));
+  kinds.forEach(k => assert.ok(legal.has(k), `kind ${k} 不在 MoveKind 枚举内`));
+});
+
+test('MoveKind 枚举值对应预期招式语义', () => {
+  // 普攻
+  assert.equal(getBasic(W.KnightSword).kind, MoveKind.Slash);
+  assert.equal(getBasic(W.Spear).kind, MoveKind.Thrust);
+  assert.equal(getBasic(W.Axe).kind, MoveKind.Spin);
+  // 重击
+  assert.equal(getHeavy(W.KnightSword).kind, MoveKind.Beam);
+  assert.equal(getHeavy(W.Spear).kind, MoveKind.MultiThrust);
+  assert.equal(getHeavy(W.Axe).kind, MoveKind.CrackGround);
+  // E
+  assert.equal(getE(W.KnightSword).kind, MoveKind.HolySword);
+  assert.equal(getE(W.Spear).kind, MoveKind.HolyStance);
+  assert.equal(getE(W.Axe).kind, MoveKind.Earthquake);
 });

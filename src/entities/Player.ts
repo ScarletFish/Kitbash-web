@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { CFG } from '../config';
 import { gameState } from '../gameState';
 import { weaponState } from '../weapon/state';
-import { getBasic, getHeavy, getQ, getE, type MoveDef, type BuffDef } from '../weapon/skills';
+import { getBasic, getHeavy, getQ, getE, MoveKind, type MoveDef, type BuffDef } from '../weapon/skills';
 import { WeaponView } from '../weapon/weaponView';
 
 // 玩家：加速度移动 + 鼠标朝向 + 三武器招式（普攻/蓄力重击/Q/E）+ 翻滚无敌帧
@@ -217,7 +217,7 @@ export class Player {
 
   /** 招式动作：枪与剑气突刺用前后位移，其余用扇形挥砍 */
   private playMoveVisual(move: MoveDef, w: number, swingIndex = 0) {
-    if (w === 1 && move.name === '突刺') {
+    if (w === 1 && move.kind === MoveKind.Thrust) {
       // 原项目枪普攻用突刺动作，判定为 90° 扇形
       this.weapon.playThrust(this.facing, 10, 0.15);
     } else if (move.shape === 'line' && w !== 2) {

@@ -1,7 +1,7 @@
 // 跨场景共享的武器运行时状态（单例）。切层/开关背包不丢装备与 buff。
 import { WeaponInventory } from './inventoryModel';
 import { calculateStats, currentWeaponType } from './runtime';
-import { type WeaponStats, type WeaponType } from './types';
+import { type WeaponStats, type WeaponType, WeaponType as WT, PartSlot as PS, GemType as G, type PartInstance } from './types';
 
 class WeaponState {
   private listeners = new Set<() => void>();
@@ -47,16 +47,16 @@ class WeaponState {
   giveStarterKit() {
     if (this.starterGiven) return;
     this.starterGiven = true;
-    const mk = (weapon: any, slot: any, stat: number, sockets: number) => ({
+    const mk = (weapon: WT, slot: PS, stat: number, sockets: number): PartInstance => ({
       id: Math.floor(Math.random() * 1e9), weapon, slot, statValue: stat,
-      socketCount: sockets, gems: [null, null, null, null] as any, isInitial: false,
+      socketCount: sockets, gems: [null, null, null, null], isInitial: false,
     });
-    this.inv.addPart(mk(1, 0, 28, 2)); // 长枪·首
-    this.inv.addPart(mk(2, 1, 9, 3));  // 巨斧·中
-    this.inv.addPart(mk(0, 2, 35, 1)); // 剑·后
-    this.inv.addPart(mk(1, 3, 40, 2)); // 长枪·末
-    this.inv.addPart(mk(2, 0, 15, 0)); // 巨斧·首
-    [0, 1, 2, 3, 4, 5].forEach(g => this.inv.addGem(g as any));
+    this.inv.addPart(mk(WT.Spear, PS.Head, 28, 2));   // 长枪·首
+    this.inv.addPart(mk(WT.Axe, PS.Mid, 9, 3));       // 巨斧·中
+    this.inv.addPart(mk(WT.KnightSword, PS.Rear, 35, 1)); // 剑·后
+    this.inv.addPart(mk(WT.Spear, PS.Tip, 40, 2));    // 长枪·末
+    this.inv.addPart(mk(WT.Axe, PS.Head, 15, 0));     // 巨斧·首
+    [G.Attack, G.Defense, G.Health, G.AttackSpeed, G.Lifesteal, G.Alchemy].forEach(gem => this.inv.addGem(gem));
     this.recalc();
   }
 }

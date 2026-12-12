@@ -33,3 +33,15 @@ export const CFG = {
 } as const;
 
 export type EnemyKind = 'melee' | 'archer' | 'bomber';
+
+/** 小怪配置：有 windup/atkRange/cd */
+export interface MinionSpec {
+  hp: number; speed: number; damage: number; color: number;
+  atkRange: number; windup: number; cd: number;
+}
+
+/** Boss 配置：有 slamCd/ringCd，无前摇/射程/冷却 */
+export interface BossSpec {
+  hp: number; speed: number; damage: number; color: number;
+  slamCd: number; ringCd: number;
+}
