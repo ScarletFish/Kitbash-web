@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { buildTextures, pixelText } from '../textures';
+import { buildTextures, registerAnimations, pixelText } from '../textures';
 import { loadPartTextures } from '../weapon/partTextures';
 import { CFG } from '../config';
 import { hex } from '../palette';
@@ -15,10 +15,48 @@ export class MenuScene extends Phaser.Scene {
   preload() {
     this.load.bitmapFont('vonwaon', 'fonts/vonwaon.png', 'fonts/vonwaon.fnt');
     loadPartTextures(this);
+
+    // ---- Hero 动画帧（骑士 16×28）----
+    for (let i = 0; i < 4; i++) {
+      this.load.image(`hero_idle_${i}`, `art/entities/knight_m_idle_anim_f${i}.png`);
+      this.load.image(`hero_run_${i}`,  `art/entities/knight_m_run_anim_f${i}.png`);
+    }
+    // ---- 近战敌人 goblin（16×16）----
+    for (let i = 0; i < 4; i++) {
+      this.load.image(`goblin_idle_${i}`, `art/entities/goblin_idle_anim_f${i}.png`);
+      this.load.image(`goblin_run_${i}`,  `art/entities/goblin_run_anim_f${i}.png`);
+    }
+    // ---- 远程敌人 skelet（16×16）----
+    for (let i = 0; i < 4; i++) {
+      this.load.image(`skelet_idle_${i}`, `art/entities/skelet_idle_anim_f${i}.png`);
+      this.load.image(`skelet_run_${i}`,  `art/entities/skelet_run_anim_f${i}.png`);
+    }
+    // ---- 炸弹敌人 imp（16×16）----
+    for (let i = 0; i < 4; i++) {
+      this.load.image(`imp_idle_${i}`, `art/entities/imp_idle_anim_f${i}.png`);
+      this.load.image(`imp_run_${i}`,  `art/entities/imp_run_anim_f${i}.png`);
+    }
+    // ---- Boss big_demon（32×36）----
+    for (let i = 0; i < 4; i++) {
+      this.load.image(`boss_idle_${i}`, `art/entities/big_demon_idle_anim_f${i}.png`);
+      this.load.image(`boss_run_${i}`,  `art/entities/big_demon_run_anim_f${i}.png`);
+    }
+
+    // ---- 地砖/墙体（16×16，buildRoom 里放大 2x = 32px）----
+    this.load.image('floor0', 'art/tiles/floor_1.png');
+    this.load.image('floor1', 'art/tiles/floor_2.png');
+    this.load.image('wall',   'art/tiles/wall_mid.png');
+
+    // ---- 掉落物 & 弹丸 ----
+    for (let i = 0; i < 4; i++) this.load.image(`coin_${i}`, `art/props/coin_anim_f${i}.png`);
+    for (let i = 0; i < 3; i++) this.load.image(`bomb_${i}`, `art/props/bomb_f${i}.png`);
+    this.load.image('potion', 'art/props/flask_red.png');
+    this.load.image('arrow',  'art/props/weapon_arrow.png');
   }
 
   create() {
     buildTextures(this);
+    registerAnimations(this);
     this.cameras.main.setBackgroundColor(P.bg);
 
     // 背景：飘动的像素尘埃

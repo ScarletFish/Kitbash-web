@@ -99,14 +99,16 @@ export class GameScene extends Phaser.Scene {
   // ---------- 房间 ----------
   private buildRoom() {
     const { w, h, wall } = CFG.room;
-    const t = 32;
-    for (let row = 0; row < h / t; row++) {
-      for (let col = 0; col < w / t; col++) {
-        const px = col * t + t / 2;
-        const py = row * t + t / 2;
-        const isWall = row < wall / t || row >= h / t - wall / t || col < wall / t || col >= w / t - wall / t;
+    const t = 16; // 外部素材 16×16，setScale(2) 放大到 32×32 栅格
+    const scale = 2;
+    for (let row = 0; row < (h / 32); row++) {
+      for (let col = 0; col < (w / 32); col++) {
+        const px = col * 32 + 16;
+        const py = row * 32 + 16;
+        const isWall = row < wall / 32 || row >= h / 32 - wall / 32 || col < wall / 32 || col >= w / 32 - wall / 32;
         const key = isWall ? 'wall' : `floor${(col + row) % 2}`;
-        this.add.image(px, py, key).setDepth(isWall ? 2 : 0);
+        const img = this.add.image(px, py, key).setDepth(isWall ? 2 : 0);
+        if (this.textures.get(key).getSourceImage().width === 16) img.setScale(scale);
       }
     }
     [[70, 70], [w - 70, 70], [70, h - 70], [w - 70, h - 70]].forEach(([x, y]) => {
@@ -304,10 +306,25 @@ export class GameScene extends Phaser.Scene {
     x: number, y: number, kind: Drop['kind'],
     partData?: Drop['partData'], gemData?: Drop['gemData'],
   ) {
-    const tex = kind === 'part' ? 'sword' : kind === 'gem' ? 'coin' : kind;
+    let tex = kind === 'part' ? 'sword' : kind === 'gem' ? 'coin_0' : kind;
+    if (!this.textures.exists(tex)) tex = 'coin'; // fallback
     const sprite = this.add.image(x, y, tex).setDepth(8);
-    if (kind === 'part') { sprite.setScale(0.7).setTint(0xd8d8e8).setRotation(Math.PI / 4); }
-    if (kind === 'gem') { sprite.setScale(1.4).setTint(0x66ddff); }
+    if (kind === 'coin') {
+      sprite.setScale(1.8);
+      if (this.anims.exists('coin_anim')) {
+        const coinSprite = this.physics.add.sprite(x, y, 'coin_0').setDepth(8);
+        coinSprite.setScale(1.8);
+        if (this.anims.exists('coin_anim')) coinSprite.play('coin_anim');
+        sprite.destroy();
+        // 替换 drops 里的 sprite
+        this.drops.push({ sprite: coinSprite, kind, bob: Math.random() * 6.28, partData, gemData });
+        return;
+      }
+    } else if (kind === 'part') {
+      sprite.setScale(0.7).setTint(0xd8d8e8).setRotation(Math.PI / 4);
+    } else if (kind === 'gem') {
+      sprite.setScale(1.4).setTint(0x66ddff);
+    }
     this.drops.push({ sprite, kind, bob: Math.random() * 6.28, partData, gemData });
   }
 

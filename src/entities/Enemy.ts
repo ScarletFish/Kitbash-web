@@ -27,18 +27,24 @@ export class Enemy {
   constructor(scene: Phaser.Scene, x: number, y: number, kind: EnemyKind | 'boss') {
     this.scene = scene;
     this.kind = kind;
-    const tex = kind === 'boss' ? 'boss' : `enemy_${kind}`;
     const spec = kind === 'boss' ? CFG.boss : CFG.enemies[kind as EnemyKind];
+
+    // 用外部帧（fallback 单图在 textures.ts 里）
+    const texBase = kind === 'boss' ? 'boss_idle_0' : `enemy_${kind}_idle_0`;
+    const tex = scene.textures.exists(texBase) ? texBase : `enemy_${kind}`;
 
     this.sprite = scene.physics.add.sprite(x, y, tex).setDepth(15);
     this.body = this.sprite.body as Phaser.Physics.Arcade.Body;
     this.body.setCollideWorldBounds(true);
     if (kind === 'boss') {
       this.body.setSize(26, 26);
-      this.sprite.setScale(1);
     } else {
       this.body.setSize(12, 12);
     }
+
+    // 起始播放 idle 动画
+    const idleAnim = kind === 'boss' ? 'boss_idle' : `enemy_${kind}_idle`;
+    if (scene.anims.exists(idleAnim)) this.sprite.play(idleAnim);
 
     this.maxHp = this.hp = spec.hp;
     this.damage = spec.damage;
@@ -116,6 +122,16 @@ export class Enemy {
 
     // 朝向
     this.sprite.setFlipX(Math.cos(angle) < 0);
+
+    // 动画切换：根据移动速度在 idle/run 之间切换
+    const vx = this.body.velocity.x, vy = this.body.velocity.y;
+    const moving = vx * vx + vy * vy > 20;
+    const kindKey = this.isBoss ? 'boss' : `enemy_${this.kind}`;
+    const runKey = `${kindKey}_run`, idleKey = `${kindKey}_idle`;
+    const targetAnim = moving && scene.anims.exists(runKey) ? runKey : idleKey;
+    if (this.sprite.anims.currentAnim?.key !== targetAnim) {
+      if (scene.anims.exists(targetAnim)) this.sprite.play(targetAnim);
+    }
   }
 
   private attackRange(): number {

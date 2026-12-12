@@ -55,11 +55,13 @@ export class Player {
     this.scene = scene;
     this.layer = layer;
     gameState.setLayer(layer);
-    this.sprite = scene.physics.add.sprite(x, y, 'hero').setDepth(20);
+    this.sprite = scene.physics.add.sprite(x, y, 'hero_idle_0').setDepth(20);
     this.body = this.sprite.body as Phaser.Physics.Arcade.Body;
     this.body.setCollideWorldBounds(true);
-    this.body.setSize(12, 14);
+    this.body.setSize(12, 24);
     this.body.setOffset(2, 4);
+    // 起始播放 idle 动画（外部素材 knight_m 尺寸 16×28）
+    if (scene.anims.exists('hero_idle')) this.sprite.play('hero_idle');
 
     this.weapon = new WeaponView(scene, x, y);
     this.syncWeaponTexture();
@@ -133,6 +135,15 @@ export class Player {
       const vx = this.moveTowards(this.body.velocity.x, target.x, accel * dt);
       const vy = this.moveTowards(this.body.velocity.y, target.y, accel * dt);
       this.body.setVelocity(vx, vy);
+
+      // 动画切换：移动用 run，停止用 idle
+      const speedSq = vx * vx + vy * vy;
+      const moving = speedSq > 30;
+      const runKey = 'hero_run', idleKey = 'hero_idle';
+      const targetAnim = moving && this.scene.anims.exists(runKey) ? runKey : idleKey;
+      if (this.sprite.anims.currentAnim?.key !== targetAnim) {
+        if (this.scene.anims.exists(targetAnim)) this.sprite.play(targetAnim);
+      }
     }
 
     // 翻滚：原项目两次充能，用尽后 1 秒回满；不消耗技力
