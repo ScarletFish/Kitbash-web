@@ -1,0 +1,26 @@
+import Phaser from 'phaser';
+import { MenuScene } from './scenes/MenuScene';
+import { GameScene } from './scenes/GameScene';
+import { OverlayUI } from './scenes/OverlayUI';
+import { CFG } from './config';
+
+new Phaser.Game({
+  type: Phaser.AUTO,
+  parent: 'app',
+  width: CFG.view.w,
+  height: CFG.view.h,
+  pixelArt: true,
+  roundPixels: true,
+  backgroundColor: '#0d0d16',
+  physics: {
+    default: 'arcade',
+    arcade: { debug: false },
+  },
+  scale: {
+    mode: Phaser.Scale.FIT,
+    autoCenter: Phaser.Scale.CENTER_BOTH,
+    width: CFG.view.w,
+    height: CFG.view.h,
+  },
+  scene: [MenuScene, GameScene, OverlayUI],
+});
