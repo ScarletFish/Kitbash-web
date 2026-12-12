@@ -333,23 +333,15 @@ export class GameScene extends Phaser.Scene {
   private spinEffect(x: number, y: number, range: number, color: number) {
     const g = this.add.graphics().setDepth(19);
     const band = range * 0.42;
-    const mid = range - band / 2;
-    const sweep = { t: 0 };
-    this.tweens.add({
-      targets: sweep, t: 1, duration: 280,
-      onUpdate: () => {
-        g.clear();
-        const a = sweep.t * Math.PI * 2;
-        // 斧刃厚弧：跟随扫动角，拖一段残影
-        g.lineStyle(band, color, 0.42);
-        g.beginPath(); g.arc(x, y, mid, a - 1.1, a, false); g.strokePath();
-        g.lineStyle(4, color, 0.95);
-        g.beginPath(); g.arc(x, y, range, a - 1.1, a, false); g.strokePath();
-        g.lineStyle(2, 0xffffff, 0.8);
-        g.beginPath(); g.arc(x, y, range, a - 0.28, a, false); g.strokePath();
-      },
-      onComplete: () => g.destroy(),
-    });
+    g.lineStyle(band, color, 0.42); g.strokeCircle(0, 0, range - band / 2);
+    g.lineStyle(4, color, 0.95); g.strokeCircle(0, 0, range);
+    g.lineStyle(2, 0xffffff, 0.8); g.strokeCircle(0, 0, range - 2);
+    const follow = () => {
+      const hp = this.handPoint(this.player.x, this.player.y, this.player.facing);
+      g.setPosition(hp.x, hp.y);
+    };
+    g.setPosition(x, y);
+    this.tweens.add({ targets: g, alpha: 0, duration: 260, onUpdate: follow, onComplete: () => g.destroy() });
   }
 
   /** 剑气：宽幅直线光束 + 双侧辉光 */

@@ -78,7 +78,9 @@ export class OverlayUI extends Phaser.Scene {
   create() {
     const game = this.scene.get('game') as any;
     const shade = this.add.rectangle(0, 0, CFG.view.w, CFG.view.h, 0x000000, 0.75).setOrigin(0).setInteractive();
-    shade.on('pointerdown', () => this.close());
+    shade.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      if (p.rightButtonDown()) this.rightClick(() => {});
+    });
 
     this.root = this.add.container(CFG.view.w / 2, CFG.view.h / 2);
 
@@ -88,6 +90,7 @@ export class OverlayUI extends Phaser.Scene {
     this.input.keyboard?.on('keydown-ESC', () => this.close());
     this.input.keyboard?.on('keydown-B', () => this.close());
     this.input.keyboard?.on('keydown-I', () => this.close());
+
 
     // 滚轮翻页：指针落在部件区或宝石区时，对该区翻页
     if (this.mode === 'inventory') {
@@ -111,6 +114,15 @@ export class OverlayUI extends Phaser.Scene {
         }
       });
     }
+  }
+
+  private rightClick(action: () => void) {
+    if (this.pick) {
+      this.pick = null;
+      this.rebuildCurrent();
+      return;
+    }
+    action();
   }
 
   private rebuild(game: any) {
@@ -251,10 +263,11 @@ export class OverlayUI extends Phaser.Scene {
         sg.strokeRoundedRect(gx, gy, 11, 11, 2);
         if (!unlocked) this.drawLock(gx, gy);
         const zone = this.track(this.add.zone(gx + 5.5, gy + 5.5, 12, 12).setInteractive({ useHandCursor: true }));
-        zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
-          p.event.stopPropagation();
-          this.onSocketClick(slot, k);
-        });
+      zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        p.event.stopPropagation();
+        if (p.rightButtonDown()) this.rightClick(() => {});
+        else this.onSocketClick(slot, k);
+      });
         zone.on('pointerover', (p: Phaser.Input.Pointer) => {
           this.showTooltip(gem != null ? this.gemTooltip(gem) : [unlocked ? '空宝石槽' : '未解锁槽位', '宝石槽位', `点击${gem != null ? '拆下宝石' : '镶嵌宝石'}`], p);
         });
@@ -262,7 +275,11 @@ export class OverlayUI extends Phaser.Scene {
       }
 
       const zone = this.track(this.add.zone(x + 98, ry + rowH / 2, 136, rowH).setInteractive({ useHandCursor: true }));
-      zone.on('pointerdown', (p: Phaser.Input.Pointer) => { p.event.stopPropagation(); this.onEquipClick(slot); });
+      zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        p.event.stopPropagation();
+        if (p.rightButtonDown()) this.rightClick(() => {});
+        else this.onEquipClick(slot);
+      });
       zone.on('pointerover', (p: Phaser.Input.Pointer) => this.showTooltip(this.partTooltip(part, true), p));
       zone.on('pointerout', () => this.hideTooltip());
     });
@@ -285,16 +302,39 @@ export class OverlayUI extends Phaser.Scene {
     box.lineStyle(1, P.border, 1);
     box.strokeRoundedRect(x, y, w, h, 5);
 
-    const lines = [
-      `生命+${s.bonusHealth}`,
-      `攻击+${s.bonusAttack}`,
-      `防御+${s.bonusDefensePercent}%`,
-      `攻速+${s.bonusAttackSpeedPercent}%`,
-      `吸血+${s.bonusLifestealPercent}%`,
-      `炼金+${s.alchemyGoldPerKill}`,
+    const rows = [
+      {
+        value: `生命+${s.bonusHealth}`,
+        tip: ['生命', `上限 20+${s.bonusHealth}`, '来自首部件或生命宝石', '归零即死亡'],
+      },
+      {
+        value: `攻击+${s.bonusAttack}`,
+        tip: ['攻击', `伤害 5+${s.bonusAttack}`, '来自中部件或攻击宝石', '混搭纯色也加成'],
+      },
+      {
+        value: `防御+${s.bonusDefensePercent}%`,
+        tip: ['防御', `减伤 ${s.bonusDefensePercent}%`, '来自后部件或防御宝石', '按比例减免受伤'],
+      },
+      {
+        value: `攻速+${s.bonusAttackSpeedPercent}%`,
+        tip: ['攻速', `当前 ${100 + s.bonusAttackSpeedPercent}%`, '来自末部件或攻速宝石', '越高攻击间隔越短'],
+      },
+      {
+        value: `吸血+${s.bonusLifestealPercent}%`,
+        tip: ['吸血', `伤害 ${s.bonusLifestealPercent}% 回血`, '来自吸血宝石', '多目标命中均可回'],
+      },
+      {
+        value: `炼金+${s.alchemyGoldPerKill}`,
+        tip: ['炼金', `击杀金币 ×${1 + s.alchemyGoldPerKill}`, '来自炼金宝石', '金币掉落倍率'],
+      },
     ];
-    lines.forEach((line, i) => {
-      this.track(pixelText(this, x + 6, y + 6 + i * 20, line, 16, hex(P.textBody)));
+    rows.forEach((row, i) => {
+      const ly = y + 6 + i * 20;
+      this.track(pixelText(this, x + 6, ly, row.value, 16, hex(P.textBody)));
+      const zone = this.track(this.add.zone(x + w / 2, ly + 8, w - 4, 18).setInteractive({ useHandCursor: true }));
+      zone.on('pointerover', (p: Phaser.Input.Pointer) => this.showTooltip(row.tip, p));
+      zone.on('pointerout', () => this.hideTooltip());
+      zone.on('pointerdown', (p: Phaser.Input.Pointer) => p.event.stopPropagation());
     });
 
     const basic = getBasic(weaponState.weaponType);
@@ -329,9 +369,8 @@ export class OverlayUI extends Phaser.Scene {
       const zone = this.track(this.add.zone(cx + BAG_CELL / 2, cy + BAG_CELL / 2, BAG_CELL, BAG_CELL).setInteractive({ useHandCursor: true }));
       zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
-        if (p.rightButtonDown()) this.sellPart(global);
-        else this.pick = { kind: 'partBag', index: global };
-        this.rebuildCurrent();
+        if (p.rightButtonDown()) this.rightClick(() => this.sellPart(global));
+        else { this.pick = { kind: 'partBag', index: global }; this.rebuildCurrent(); }
       });
       zone.on('pointerover', (p: Phaser.Input.Pointer) => {
         if (part) this.showTooltip(this.partTooltip(part, false), p);
@@ -360,9 +399,8 @@ export class OverlayUI extends Phaser.Scene {
       const zone = this.track(this.add.zone(cx + BAG_CELL / 2, cy + BAG_CELL / 2, BAG_CELL, BAG_CELL).setInteractive({ useHandCursor: true }));
       zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
-        if (p.rightButtonDown()) this.sellGem(global);
-        else this.pick = { kind: 'gemBag', index: global };
-        this.rebuildCurrent();
+        if (p.rightButtonDown()) this.rightClick(() => this.sellGem(global));
+        else { this.pick = { kind: 'gemBag', index: global }; this.rebuildCurrent(); }
       });
       zone.on('pointerover', (p: Phaser.Input.Pointer) => {
         if (gem != null) this.showTooltip(this.gemTooltip(gem), p);
