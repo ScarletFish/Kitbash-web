@@ -259,7 +259,8 @@ export class GameScene extends Phaser.Scene {
       return;
     }
     const sprite = this.add.image(x, y, 'arrow').setDepth(18);
-    sprite.setRotation(angle);
+    // arrow 贴图默认朝上 (-π/2)，补偿后指向 angle 方向
+    sprite.setRotation(angle + Math.PI / 2);
     if (kind === 'orb') sprite.setScale(1.4).setTint(0xff80c8);
     this.projectiles.push({ sprite, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, dmg, kind, life: 3000 });
   }

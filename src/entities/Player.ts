@@ -130,6 +130,8 @@ export class Player {
       this.sprite.setRotation(this.sprite.rotation + delta * 0.025);
     } else {
       this.sprite.setRotation(0);
+      // 身体朝向：面朝鼠标方向（素材默认朝右）
+      this.sprite.setFlipX(Math.cos(this.facing) < 0);
       const target = dir.clone().scale(CFG.player.speed);
       const accel = dir.lengthSq() > 0 ? CFG.player.accel : CFG.player.decel;
       const vx = this.moveTowards(this.body.velocity.x, target.x, accel * dt);

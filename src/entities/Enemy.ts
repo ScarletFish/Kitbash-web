@@ -128,9 +128,9 @@ export class Enemy {
     const moving = vx * vx + vy * vy > 20;
     const kindKey = this.isBoss ? 'boss' : `enemy_${this.kind}`;
     const runKey = `${kindKey}_run`, idleKey = `${kindKey}_idle`;
-    const targetAnim = moving && scene.anims.exists(runKey) ? runKey : idleKey;
+    const targetAnim = moving && this.scene.anims.exists(runKey) ? runKey : idleKey;
     if (this.sprite.anims.currentAnim?.key !== targetAnim) {
-      if (scene.anims.exists(targetAnim)) this.sprite.play(targetAnim);
+      if (this.scene.anims.exists(targetAnim)) this.sprite.play(targetAnim);
     }
   }
 
@@ -204,7 +204,7 @@ export class Enemy {
   takeDamage(dmg: number) {
     if (this.isDead) return false;
     this.hp = Math.max(0, this.hp - dmg);
-    this.sprite.setTintFill();
+    this.sprite.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
     this.scene.time.delayedCall(60, () => { if (!this.isDead) this.sprite.clearTint(); });
     // 击退
     this.body.setVelocity(this.body.velocity.x * 0.3, this.body.velocity.y * 0.3);
