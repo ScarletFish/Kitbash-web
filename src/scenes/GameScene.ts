@@ -27,6 +27,12 @@ interface Drop {
   gemData?: import('../weapon/types').GemType;
 }
 
+function hash2(x: number, y: number, seed: number): number {
+  let h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(seed | 0, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
 export class GameScene extends Phaser.Scene {
   player!: Player;
   enemies: Enemy[] = [];
@@ -99,22 +105,94 @@ export class GameScene extends Phaser.Scene {
   // ---------- 房间 ----------
   private buildRoom() {
     const { w, h, wall } = CFG.room;
-    const t = 16; // 外部素材 16×16，setScale(2) 放大到 32×32 栅格
-    const scale = 2;
-    for (let row = 0; row < (h / 32); row++) {
-      for (let col = 0; col < (w / 32); col++) {
-        const px = col * 32 + 16;
-        const py = row * 32 + 16;
-        const isWall = row < wall / 32 || row >= h / 32 - wall / 32 || col < wall / 32 || col >= w / 32 - wall / 32;
-        const key = isWall ? 'wall' : `floor${(col + row) % 2}`;
-        const img = this.add.image(px, py, key).setDepth(isWall ? 2 : 0);
-        if (this.textures.get(key).getSourceImage().width === 16) img.setScale(scale);
+    const cell = 32;
+    const rows = Math.ceil(h / cell);
+    const cols = Math.ceil(w / cell);
+    const wallRows = Math.ceil(wall / cell);
+    const theme = P.name;
+
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const px = col * cell + cell / 2;
+        const py = row * cell + cell / 2;
+        const isWall = row < wallRows || row >= rows - wallRows || col < wallRows || col >= cols - wallRows;
+        if (isWall) {
+          this.placeWall(col, row, px, py, wallRows, rows, cols);
+        } else {
+          const key = this.pickFloor(col, row, theme);
+          this.add.image(px, py, key).setScale(2).setDepth(0);
+        }
       }
     }
+
+    this.scatterDecor(theme, wallRows, rows, cols);
+
     [[70, 70], [w - 70, 70], [70, h - 70], [w - 70, h - 70]].forEach(([x, y]) => {
       const glow = this.add.circle(x, y, 24, 0xffaa33, 0.05).setDepth(1);
       this.tweens.add({ targets: glow, alpha: { from: 0.1, to: 0.02 }, duration: 900, yoyo: true, repeat: -1 });
     });
+  }
+
+  private placeWall(col: number, row: number, px: number, py: number, wt: number, rows: number, cols: number) {
+    const atTop = row < wt;
+    const atLeft = col < wt;
+    const atRight = col >= cols - wt;
+
+    // 全实心墙砖打底：wall_top_* 与 wall_edge_top_* 只有下 4 行有像素，
+    // 直接铺会露出透明缺口，必须垫在实心砖上再叠压条。
+    let base = 'wall_mid';
+    if (atLeft) base = 'wall_left';
+    else if (atRight) base = 'wall_right';
+    this.add.image(px, py, base).setScale(2).setDepth(2);
+
+    if (atTop) {
+      const cap = atLeft ? 'wall_edge_top_left' : atRight ? 'wall_edge_top_right' : 'wall_top_mid';
+      this.add.image(px, py, cap).setScale(2).setDepth(3);
+    }
+  }
+
+  private pickFloor(col: number, row: number, theme: string): string {
+    const seed = this.layer * 131 + 17;
+    const wornChance = theme === 'ash' ? 0.16 : theme === 'moss' ? 0.22 : 0.2;
+    const cleanChance = 0.12;
+    const n = hash2(col, row, seed);
+    const isWorn = hash2(Math.floor(col / 2), Math.floor(row / 2), seed + 1) < wornChance;
+    let variant: number;
+    if (isWorn) {
+      variant = [2, 4, 6, 7, 8][Math.floor(hash2(col, row, seed + 2) * 5)];
+    } else if (n < cleanChance) {
+      variant = [3, 5][Math.floor(hash2(col, row, seed + 3) * 2)];
+    } else {
+      variant = 1;
+    }
+    return `floor${variant}`;
+  }
+
+  private scatterDecor(theme: string, wt: number, rows: number, cols: number) {
+    const wallChance = 0.1;
+    const floorChance = 0.03;
+    const themeProps = theme === 'moss' ? ['goo', 'hole'] : ['skull', 'hole'];
+    const wallProps = theme === 'ember'
+      ? ['banner_red']
+      : theme === 'moss'
+        ? ['banner_green']
+        : ['banner_blue'];
+
+    for (let row = wt; row < rows - wt; row++) {
+      for (let col = wt; col < cols - wt; col++) {
+        const n = hash2(col, row, this.layer * 977 + 313);
+        if (n > floorChance) continue;
+        const key = themeProps[Math.floor(hash2(col, row, this.layer * 977 + 701) * themeProps.length)];
+        this.add.image(col * 32 + 16, row * 32 + 16, key).setScale(2).setDepth(1).setAlpha(0.8);
+      }
+    }
+
+    for (let col = wt; col < cols - wt; col++) {
+      const row = 0;
+      if (hash2(col, row, this.layer * 541 + 89) > wallChance) continue;
+      const key = wallProps[Math.floor(hash2(col, row, this.layer * 541 + 211) * wallProps.length)];
+      this.add.image(col * 32 + 16, row * 32 + 16, key).setScale(2).setDepth(3);
+    }
   }
 
   private setupPlayer() {

@@ -42,10 +42,25 @@ export class MenuScene extends Phaser.Scene {
       this.load.image(`boss_run_${i}`,  `art/entities/big_demon_run_anim_f${i}.png`);
     }
 
-    // ---- 地砖/墙体（16×16，buildRoom 里放大 2x = 32px）----
+    // ---- 地砖 / 墙体 / 装饰（16×16，buildRoom 里放大 2x = 32px）----
+    for (let i = 1; i <= 8; i++) this.load.image(`floor${i}`, `art/tiles/floor_${i}.png`);
     this.load.image('floor0', 'art/tiles/floor_1.png');
-    this.load.image('floor1', 'art/tiles/floor_2.png');
-    this.load.image('wall',   'art/tiles/wall_mid.png');
+    const wallKeys = [
+      'wall', 'wall_left', 'wall_right', 'wall_mid',
+      'wall_top_left', 'wall_top_mid', 'wall_top_right',
+      'wall_edge_left', 'wall_edge_right', 'wall_edge_mid_left', 'wall_edge_mid_right',
+      'wall_edge_top_left', 'wall_edge_top_right', 'wall_edge_bottom_left', 'wall_edge_bottom_right',
+      'wall_hole_1', 'wall_hole_2', 'column', 'column_wall',
+    ];
+    wallKeys.forEach((k) => this.load.image(k, `art/tiles/${k === 'wall' ? 'wall_mid' : k}.png`));
+    this.load.image('skull', 'art/props/skull.png');
+    this.load.image('crate', 'art/props/crate.png');
+    this.load.image('chest', 'art/props/chest_full_open_anim_f0.png');
+    for (const c of ['red', 'blue', 'green', 'yellow']) this.load.image(`banner_${c}`, `art/props/wall_banner_${c}.png`);
+    this.load.image('fountain_top', 'art/props/wall_fountain_top_1.png');
+    this.load.image('fountain_basin', 'art/props/wall_fountain_basin_blue_anim_f0.png');
+    this.load.image('goo', 'art/props/wall_goo.png');
+    this.load.image('hole', 'art/props/hole.png');
 
     // ---- 掉落物 & 弹丸 ----
     for (let i = 0; i < 4; i++) this.load.image(`coin_${i}`, `art/props/coin_anim_f${i}.png`);
