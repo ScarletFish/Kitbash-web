@@ -6,11 +6,11 @@ export const CFG = {
   room: { w: 640, h: 360, wall: 28 },
 
   player: {
-    speed: 118,          // 最大速度 px/s
-    accel: 900,          // 加速度
-    decel: 1200,         // 减速度
+    speed: 125,          // 最大速度 px/s（参考 Celeste 140）
+    accel: 1200,         // 加速度（Celeste 哲学：accel > decel，启动脆）
+    decel: 900,          // 减速度（自然刹车比加速慢 → 惯性拖尾感）
     hpMax: 20,
-    dodgeSpeed: 300,
+    dodgeSpeed: 320,     // 翻滚速度（与 speed 同比例）
     dodgeTime: 260,      // 翻滚时长 ms
     dodgeInvuln: 300,    // 无敌帧 ms
     attackCd: 320,

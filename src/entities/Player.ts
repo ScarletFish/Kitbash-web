@@ -132,8 +132,17 @@ export class Player {
       this.sprite.setRotation(0);
       // 身体朝向：面朝鼠标方向（素材默认朝右）
       this.sprite.setFlipX(Math.cos(this.facing) < 0);
+      // 转向助力：boost 随夹角连续变化（Celeste 手感曲线）
+      // dot=1（同向）→1×，dot=0（直角）→1.4×，dot=-1（掉头）→1.8×
+      const vNow = this.body.velocity;
+      const speedNow = Math.hypot(vNow.x, vNow.y);
+      let turnBoost = 1;
+      if (speedNow > 50 && dir.lengthSq() > 0) {
+        const dot = (dir.x * vNow.x + dir.y * vNow.y) / speedNow;
+        turnBoost = 1 + (1 - Math.max(-1, dot)) * 0.4;
+      }
+      const accel = dir.lengthSq() > 0 ? CFG.player.accel * turnBoost : CFG.player.decel;
       const target = dir.clone().scale(CFG.player.speed);
-      const accel = dir.lengthSq() > 0 ? CFG.player.accel : CFG.player.decel;
       const vx = this.moveTowards(this.body.velocity.x, target.x, accel * dt);
       const vy = this.moveTowards(this.body.velocity.y, target.y, accel * dt);
       this.body.setVelocity(vx, vy);
