@@ -176,7 +176,7 @@ export function buildTextures(scene: Phaser.Scene) {
 /** 注册动画帧：外部 PNG 已在 preload 阶段加载 */
 export function registerAnimations(scene: Phaser.Scene) {
   const addSeq = (animKey: string, prefix: string, count = 4, frameRate = 10) => {
-    const frames: Phaser.Animations.AnimationFrame[] = [];
+    const frames: Phaser.Types.Animations.AnimationFrame[] = [];
     for (let i = 0; i < count; i++) {
       const key = `${prefix}_${i}`;
       if (scene.textures.exists(key)) {
