@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { CFG } from '../config';
+import { gameState } from '../gameState';
 import { hex } from '../palette';
 import { pixelText } from '../textures';
 import { weaponState } from '../weapon/state';
@@ -51,6 +52,8 @@ export class OverlayUI extends Phaser.Scene {
   private layers: Phaser.GameObjects.GameObject[] = [];
   private tooltip?: Phaser.GameObjects.Container;
   private floatingTip?: Phaser.GameObjects.BitmapText;
+  private unsubs: (() => void)[] = [];
+  private refreshQueued = false;
 
   constructor() { super('overlay'); }
 
@@ -61,6 +64,8 @@ export class OverlayUI extends Phaser.Scene {
   }
 
   init(data: { mode?: 'inventory' | 'shop' }) {
+    this.unsubs.forEach(fn => fn());
+    this.unsubs = [];
     this.mode = data?.mode ?? 'inventory';
     this.pick = null;
     this.partPage = 0;
@@ -76,7 +81,6 @@ export class OverlayUI extends Phaser.Scene {
   }
 
   create() {
-    const game = this.scene.get('game') as any;
     const shade = this.add.rectangle(0, 0, CFG.view.w, CFG.view.h, 0x000000, 0.75).setOrigin(0).setInteractive();
     shade.on('pointerdown', (p: Phaser.Input.Pointer) => {
       if (p.rightButtonDown()) this.rightClick(() => {});
@@ -84,8 +88,15 @@ export class OverlayUI extends Phaser.Scene {
 
     this.root = this.add.container(CFG.view.w / 2, CFG.view.h / 2);
 
-    if (this.mode === 'inventory') this.buildWeaponUI(game);
-    else this.buildShop(game);
+    if (this.mode === 'inventory') this.buildWeaponUI();
+    else this.buildShop();
+
+    this.unsubs.push(gameState.subscribe(() => this.queueRefresh()));
+    this.unsubs.push(weaponState.subscribe(() => this.queueRefresh()));
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.unsubs.forEach(fn => fn());
+      this.unsubs = [];
+    });
 
     this.input.keyboard?.on('keydown-ESC', () => this.close());
     this.input.keyboard?.on('keydown-B', () => this.close());
@@ -107,10 +118,10 @@ export class OverlayUI extends Phaser.Scene {
         const changed = (page: number, pages: number) => Phaser.Math.Clamp(page + dir, 0, pages - 1);
         if (inCols && ly >= partTop && ly < partTop + PART_ROWS * (BAG_CELL + BAG_GAP)) {
           const next = changed(this.partPage, PART_PAGES);
-          if (next !== this.partPage) { this.partPage = next; this.rebuildCurrent(); }
+          if (next !== this.partPage) { this.partPage = next; this.queueRefresh(); }
         } else if (inCols && ly >= gemTop && ly < gemTop + GEM_ROWS * (BAG_CELL + BAG_GAP)) {
           const next = changed(this.gemPage, GEM_PAGES);
-          if (next !== this.gemPage) { this.gemPage = next; this.rebuildCurrent(); }
+          if (next !== this.gemPage) { this.gemPage = next; this.queueRefresh(); }
         }
       });
     }
@@ -119,17 +130,29 @@ export class OverlayUI extends Phaser.Scene {
   private rightClick(action: () => void) {
     if (this.pick) {
       this.pick = null;
-      this.rebuildCurrent();
+      this.queueRefresh();
       return;
     }
     action();
   }
 
-  private rebuild(game: any) {
+  private queueRefresh() {
+    if (this.refreshQueued) return;
+    this.refreshQueued = true;
+    this.time.delayedCall(0, () => {
+      this.refreshQueued = false;
+      this.rebuildCurrent();
+    });
+  }
+
+  private rebuildCurrent() {
     this.hideTooltip();
-    this.layers.forEach(o => o.destroy());
+    this.root.removeAll(true);
     this.layers = [];
-    this.buildWeaponUI(game, true);
+    this.goodsLayer = undefined;
+    this.goldText = undefined;
+    if (this.mode === 'inventory') this.buildWeaponUI();
+    else this.buildShop();
   }
 
   private track<T extends Phaser.GameObjects.GameObject>(o: T): T {
@@ -178,25 +201,23 @@ export class OverlayUI extends Phaser.Scene {
     return [GEM_NAMES[gem], gem >= 6 ? '机制宝石' : '数值宝石', GEM_EFFECTS[gem], `右键卖出  ◆${gemSellValue(gem)}`];
   }
 
-  private buildWeaponUI(game: any, isRebuild = false) {
+  private buildWeaponUI() {
     const inv = weaponState.inv;
     const s = weaponState.stats;
     const W = 600, H = 340;
 
-    if (!isRebuild) {
-      const panel = this.add.graphics();
-      panel.fillStyle(P.panel, 0.98);
-      panel.fillRoundedRect(-W / 2, -H / 2, W, H, 8);
-      panel.lineStyle(2, P.accent, 0.7);
-      panel.strokeRoundedRect(-W / 2, -H / 2, W, H, 8);
-      panel.fillStyle(P.accent, 0.9);
-      panel.fillRoundedRect(-W / 2, -H / 2, W, 4, 2);
-      this.root.add(panel);
+    const panel = this.add.graphics();
+    panel.fillStyle(P.panel, 0.98);
+    panel.fillRoundedRect(-W / 2, -H / 2, W, H, 8);
+    panel.lineStyle(2, P.accent, 0.7);
+    panel.strokeRoundedRect(-W / 2, -H / 2, W, H, 8);
+    panel.fillStyle(P.accent, 0.9);
+    panel.fillRoundedRect(-W / 2, -H / 2, W, 4, 2);
+    this.root.add(panel);
 
-      this.root.add(pixelText(this, -W / 2 + 16, -H / 2 + 12, '杀戮拼装  /  武器与背包', 16, hex(P.accent)));
-      this.goldText = pixelText(this, W / 2 - 16, -H / 2 + 14, `◆${game.player?.gold ?? 0}`, 16, hex(P.gold)).setOrigin(1, 0);
-      this.root.add(this.goldText);
-    }
+    this.root.add(pixelText(this, -W / 2 + 16, -H / 2 + 12, '杀戮拼装  /  武器与背包', 16, hex(P.accent)));
+    this.goldText = pixelText(this, W / 2 - 16, -H / 2 + 14, `◆${gameState.gold}`, 16, hex(P.gold)).setOrigin(1, 0);
+    this.root.add(this.goldText);
 
     const leftX = -W / 2 + 16;
     const rightX = leftX + 262;
@@ -370,7 +391,7 @@ export class OverlayUI extends Phaser.Scene {
       zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
         if (p.rightButtonDown()) this.rightClick(() => this.sellPart(global));
-        else { this.pick = { kind: 'partBag', index: global }; this.rebuildCurrent(); }
+        else { this.pick = { kind: 'partBag', index: global }; this.queueRefresh(); }
       });
       zone.on('pointerover', (p: Phaser.Input.Pointer) => {
         if (part) this.showTooltip(this.partTooltip(part, false), p);
@@ -400,7 +421,7 @@ export class OverlayUI extends Phaser.Scene {
       zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
         if (p.rightButtonDown()) this.rightClick(() => this.sellGem(global));
-        else { this.pick = { kind: 'gemBag', index: global }; this.rebuildCurrent(); }
+        else { this.pick = { kind: 'gemBag', index: global }; this.queueRefresh(); }
       });
       zone.on('pointerover', (p: Phaser.Input.Pointer) => {
         if (gem != null) this.showTooltip(this.gemTooltip(gem), p);
@@ -415,7 +436,6 @@ export class OverlayUI extends Phaser.Scene {
       inv.equipPart(this.pick.index, slot);
       this.pick = null;
       weaponState.recalc();
-      (this.scene.get('game') as any).player?.refreshStats();
     } else if (this.pick?.kind === 'gemBag') {
       const part = inv.equipped[slot];
       const empty = part.gems.findIndex((g, i) => i < part.socketCount && g == null);
@@ -423,7 +443,7 @@ export class OverlayUI extends Phaser.Scene {
     } else {
       this.pick = { kind: 'equipped', slot };
     }
-    this.rebuildCurrent();
+    this.queueRefresh();
   }
 
   private onSocketClick(slot: PartSlot, socket: number) {
@@ -437,7 +457,7 @@ export class OverlayUI extends Phaser.Scene {
       inv.unsocketGem(slot, socket);
       weaponState.recalc();
     }
-    this.rebuildCurrent();
+    this.queueRefresh();
   }
 
   private sellPart(index: number) {
@@ -445,10 +465,8 @@ export class OverlayUI extends Phaser.Scene {
     if (!part) return;
     const price = partSellValue(part);
     weaponState.inv.destroyPart(index);
-    const game = this.scene.get('game') as any;
-    game.player.gold += price;
+    gameState.gold += price;
     this.pick = null;
-    this.goldText?.setText(`◆${game.player.gold}`);
     this.showFloatingTip(`卖出部件  ◆+${price}`, -INV_H / 2 + 34, hex(P.gold));
   }
 
@@ -457,10 +475,8 @@ export class OverlayUI extends Phaser.Scene {
     if (gem == null) return;
     const price = gemSellValue(gem);
     weaponState.inv.destroyGem(index);
-    const game = this.scene.get('game') as any;
-    game.player.gold += price;
+    gameState.gold += price;
     this.pick = null;
-    this.goldText?.setText(`◆${game.player.gold}`);
     this.showFloatingTip(`卖出宝石  ◆+${price}`, -INV_H / 2 + 34, hex(P.gold));
   }
 
@@ -475,12 +491,7 @@ export class OverlayUI extends Phaser.Scene {
     });
   }
 
-  private rebuildCurrent() {
-    const game = this.scene.get('game') as any;
-    this.rebuild(game);
-  }
-
-  private buildShop(game: any) {
+  private buildShop() {
     const W = 466, H = 268;
     const panel = this.add.graphics();
     panel.fillStyle(P.panel, 0.98); panel.fillRoundedRect(-W / 2, -H / 2, W, H, 8);
@@ -488,7 +499,7 @@ export class OverlayUI extends Phaser.Scene {
     panel.fillStyle(P.accent, 0.9); panel.fillRoundedRect(-W / 2, -H / 2, W, 4, 2);
     this.root.add(panel);
     this.root.add(pixelText(this, -W / 2 + 20, -H / 2 + 14, '商店  /  SHOP', 16, hex(P.accent)));
-    this.goldText = pixelText(this, W / 2 - 128, -H / 2 + 19, `◆${game.player?.gold ?? 0}`, 16, hex(P.gold)).setOrigin(1, 0.5);
+    this.goldText = pixelText(this, W / 2 - 128, -H / 2 + 19, `◆${gameState.gold}`, 16, hex(P.gold)).setOrigin(1, 0.5);
     this.root.add(this.goldText);
 
     // 刷新按钮：价格随刷新次数递增
@@ -499,21 +510,20 @@ export class OverlayUI extends Phaser.Scene {
     this.root.add(pixelText(this, W / 2 - 66, -H / 2 + 19, `刷新 ◆${rfCost}`, 16, '#ffe0a0').setOrigin(0.5));
     const rfZone = this.add.zone(W / 2 - 66, -H / 2 + 19, 100, 22).setInteractive({ useHandCursor: true });
     rfZone.on('pointerdown', () => {
-      if ((game.player?.gold ?? 0) < rfCost) { this.shopTip('金币不足'); return; }
-      game.player.gold -= rfCost;
+      if (gameState.gold < rfCost) { this.shopTip('金币不足'); return; }
+      gameState.gold -= rfCost;
       this.refreshCount += 1;
       this.shopGoods = rollGoods(4);
-      this.goldText?.setText(`◆${game.player.gold}`);
-      this.drawGoods(game);
+      this.queueRefresh();
       this.shopTip('已刷新商品');
     });
     this.root.add(rfZone);
 
-    this.drawGoods(game);
-    this.root.add(pixelText(this, 0, H / 2 - 18, 'ESC / 点击空白处关闭', 16, hex(P.textDim)).setOrigin(0.5));
+    this.drawGoods();
+    this.root.add(pixelText(this, 0, H / 2 - 18, 'ESC / B / I 关闭', 16, hex(P.textDim)).setOrigin(0.5));
   }
 
-  private drawGoods(game: any) {
+  private drawGoods() {
     this.goodsLayer?.destroy();
     this.goodsLayer = this.add.container(0, 0);
     this.root.add(this.goodsLayer);
@@ -536,9 +546,9 @@ export class OverlayUI extends Phaser.Scene {
       this.goodsLayer!.add(pixelText(this, x + 140, y + 64, '购买', 16, '#c8ffe0').setOrigin(0.5));
       const zone = this.add.zone(x + 140, y + 64, 72, 24).setInteractive({ useHandCursor: true });
       zone.on('pointerdown', () => {
-        if ((game.player?.gold ?? 0) < item.price) { this.shopTip('金币不足'); return; }
-        game.player.gold -= item.price;
-        if (item.kind === 'potion') game.player.heal(8);
+        if (gameState.gold < item.price) { this.shopTip('金币不足'); return; }
+        gameState.gold -= item.price;
+        if (item.kind === 'potion') gameState.heal(8);
         else if (item.kind === 'gem') weaponState.inv.addGem(item.gem!);
         else {
           const slot = PART_SLOTS[Math.floor(Math.random() * 4)];
@@ -548,7 +558,7 @@ export class OverlayUI extends Phaser.Scene {
           });
         }
         weaponState.recalc();
-        this.goldText?.setText(`◆ ${game.player.gold}`);
+        this.queueRefresh();
         this.shopTip('购买成功！');
       });
       this.goodsLayer!.add(zone);
@@ -560,10 +570,11 @@ export class OverlayUI extends Phaser.Scene {
   }
 
   private close() {
+    this.unsubs.forEach(fn => fn());
+    this.unsubs = [];
     this.hideTooltip();
     this.floatingTip?.destroy();
     this.floatingTip = undefined;
-    (this.scene.get('game') as any).player?.refreshStats();
     this.scene.resume('game');
     this.scene.stop();
   }

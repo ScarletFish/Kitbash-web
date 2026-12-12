@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { CFG } from '../config';
+import { gameState } from '../gameState';
 import { hex } from '../palette';
 import { buildTextures, pixelText } from '../textures';
 import { Player } from '../entities/Player';
@@ -81,6 +82,8 @@ export class GameScene extends Phaser.Scene {
       if (this.scene.isActive('overlay')) return;
       this.openPause();
     });
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.player?.destroy());
   }
 
   private openOverlay(mode: 'shop' | 'inventory') {
@@ -137,7 +140,7 @@ export class GameScene extends Phaser.Scene {
     this.player.onDodge = () => this.burst(this.player.x, this.player.y, P.accent, 6);
     this.player.onDeath = () => {
       this.showToast('YOU DIED', 0xff4444);
-      this.time.delayedCall(1200, () => { weaponState.reset(); this.scene.restart({ layer: 1 }); });
+      this.time.delayedCall(1200, () => { weaponState.reset(); gameState.reset(1); this.scene.restart({ layer: 1 }); });
     };
   }
 

@@ -1,7 +1,8 @@
 import Phaser from 'phaser';
 import { CFG } from '../config';
+import { gameState } from '../gameState';
 import { weaponState } from '../weapon/state';
-import { getBasic, getHeavy, getQ, getE, techMaxForLayer, type MoveDef, type BuffDef } from '../weapon/skills';
+import { getBasic, getHeavy, getQ, getE, type MoveDef, type BuffDef } from '../weapon/skills';
 import { WeaponView } from '../weapon/weaponView';
 
 // 玩家：加速度移动 + 鼠标朝向 + 三武器招式（普攻/蓄力重击/Q/E）+ 翻滚无敌帧
@@ -11,11 +12,16 @@ export class Player {
   weapon: WeaponView;
   body: Phaser.Physics.Arcade.Body;
 
-  hp: number = CFG.player.hpMax;
-  maxHp: number = CFG.player.hpMax;
-  energy: number; // 技力
-  maxEnergy: number;
-  gold = 0;
+  get hp() { return gameState.hp; }
+  set hp(v: number) { gameState.hp = v; }
+  get maxHp() { return gameState.maxHp; }
+  set maxHp(v: number) { gameState.maxHp = v; }
+  get energy() { return gameState.energy; }
+  set energy(v: number) { gameState.energy = v; }
+  get maxEnergy() { return gameState.maxEnergy; }
+  set maxEnergy(v: number) { gameState.maxEnergy = v; }
+  get gold() { return gameState.gold; }
+  set gold(v: number) { gameState.gold = v; }
 
   private layer: number;
   private dodgeCharges = 2;
@@ -35,6 +41,7 @@ export class Player {
 
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private dodgeDir = new Phaser.Math.Vector2(0, 0);
+  private unsubWeapon?: () => void;
 
   // 招式执行回调（由 GameScene 实现命中判定与特效）
   onAttack?: (move: MoveDef, x: number, y: number, angle: number, dmgMult: number, heavy: boolean) => void;
@@ -47,8 +54,7 @@ export class Player {
   constructor(scene: Phaser.Scene, x: number, y: number, layer = 1) {
     this.scene = scene;
     this.layer = layer;
-    this.maxEnergy = techMaxForLayer(layer);
-    this.energy = this.maxEnergy;
+    gameState.setLayer(layer);
     this.sprite = scene.physics.add.sprite(x, y, 'hero').setDepth(20);
     this.body = this.sprite.body as Phaser.Physics.Arcade.Body;
     this.body.setCollideWorldBounds(true);
@@ -65,6 +71,7 @@ export class Player {
       SHIFT: kb.addKey('SHIFT'), SPACE: kb.addKey('SPACE'),
       Q: kb.addKey('Q'), E: kb.addKey('E'),
     };
+    this.unsubWeapon = weaponState.subscribe(() => this.refreshStats());
   }
 
   /** 换装备后逐段刷新手持贴图 */
@@ -186,7 +193,7 @@ export class Player {
 
   /** 原项目命中回技力：普攻每目标 +1，重击 +2，击杀 +5 */
   gainTech(amount: number) {
-    this.energy = Math.min(this.maxEnergy, this.energy + amount);
+    gameState.gainTech(amount);
   }
 
   private tryBasic(time: number, w: number) {
@@ -232,9 +239,8 @@ export class Player {
 
   private tryCastQ(time: number, w: number) {
     const q = getQ(w as 0);
-    if (this.energy < q.techCost || time < this.lastQ + q.cd) return;
+    if (time < this.lastQ + q.cd || !gameState.spendTech(q.techCost)) return;
     this.lastQ = time;
-    this.energy -= q.techCost;
     const until = time + q.duration;
     if (q.buff === 'damage') weaponState.damageBuffUntil = until;
     else if (q.buff === 'aspd') weaponState.aspdBuffUntil = until;
@@ -246,9 +252,8 @@ export class Player {
     const e = getE(w as 0);
     // 原项目：剑在战意增伤期间 E 消耗降为 5
     const cost = w === 0 && time < weaponState.damageBuffUntil ? 5 : e.techCost;
-    if (this.energy < cost || time < this.lastE + e.cd) return;
+    if (time < this.lastE + e.cd || !gameState.spendTech(cost)) return;
     this.lastE = time;
-    this.energy -= cost;
     if (w === 1) {
       // 金身无敌
       weaponState.holyStanceUntil = time + 5000;
@@ -267,19 +272,17 @@ export class Player {
   }
 
   heal(amount: number) {
-    const max = CFG.player.hpMax + weaponState.stats.bonusHealth;
-    this.maxHp = max;
-    this.hp = Math.min(max, this.hp + amount);
+    gameState.heal(amount);
   }
 
   /** 装备变更后刷新属性上限 */
   refreshStats() {
-    this.maxHp = CFG.player.hpMax + weaponState.stats.bonusHealth;
-    this.hp = Math.min(this.hp, this.maxHp);
+    gameState.syncMaxHp(weaponState.stats.bonusHealth);
     this.syncWeaponTexture();
   }
 
   destroy() {
+    this.unsubWeapon?.();
     this.sprite.destroy();
     this.weapon.destroy();
   }

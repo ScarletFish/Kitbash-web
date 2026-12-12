@@ -2,7 +2,6 @@
 // 纯数据、零引擎依赖，可 mock 测试。
 import {
   type GemType, type PartInstance, type WeaponType, type PartSlot,
-  PART_SLOTS, PART_SLOTS as SLOTS, GemType as G,
 } from './types';
 import { makeInitialWeapon } from './catalog';
 
@@ -11,16 +10,21 @@ export const GEM_BAG_SIZE = 45;
 
 export class WeaponInventory {
   /** 四部位装备栏，索引对应 PartSlot，永远非空 */
-  equipped: PartInstance[];
+  equipped!: PartInstance[];
   /** 部件背包，null 表示空格 */
-  parts: (PartInstance | null)[];
+  parts!: (PartInstance | null)[];
   /** 宝石背包，null 表示空格 */
-  gems: (GemType | null)[];
+  gems!: (GemType | null)[];
 
-  constructor() {
+  constructor(private readonly onChange?: () => void) {
+    this.reset();
+  }
+
+  reset() {
     this.equipped = makeInitialWeapon();
     this.parts = Array(PART_BAG_SIZE).fill(null);
     this.gems = Array(GEM_BAG_SIZE).fill(null);
+    this.onChange?.();
   }
 
   // ---------- 部件 ----------
@@ -28,10 +32,11 @@ export class WeaponInventory {
   /** 把背包部件装到指定部位；原装备回填到背包该格（交换，保证四部位非空） */
   equipPart(bagIndex: number, slot: PartSlot): boolean {
     const incoming = this.parts[bagIndex];
-    if (!incoming || incoming.slot !== slot) return false; // 部位必须匹配
+    if (!incoming || incoming.slot !== slot) return false;
     const previous = this.equipped[slot];
     this.equipped[slot] = incoming;
-    this.parts[bagIndex] = previous; // 换下的装备回填，不会凭空产生空位
+    this.parts[bagIndex] = previous;
+    this.onChange?.();
     return true;
   }
 
@@ -41,6 +46,7 @@ export class WeaponInventory {
     const tmp = this.equipped[a];
     this.equipped[a] = this.equipped[b];
     this.equipped[b] = tmp;
+    this.onChange?.();
     return true;
   }
 
@@ -49,6 +55,7 @@ export class WeaponInventory {
     const idx = this.parts.indexOf(null);
     if (idx < 0) return false;
     this.parts[idx] = part;
+    this.onChange?.();
     return true;
   }
 
@@ -56,6 +63,7 @@ export class WeaponInventory {
   destroyPart(bagIndex: number): boolean {
     if (bagIndex < 0 || bagIndex >= PART_BAG_SIZE || !this.parts[bagIndex]) return false;
     this.parts[bagIndex] = null;
+    this.onChange?.();
     return true;
   }
 
@@ -66,10 +74,11 @@ export class WeaponInventory {
     const gem = this.gems[bagIndex];
     const part = this.equipped[slot];
     if (gem == null || !part) return false;
-    if (socketIndex < 0 || socketIndex >= part.socketCount) return false; // 槽未解锁
+    if (socketIndex < 0 || socketIndex >= part.socketCount) return false;
     const previous = part.gems[socketIndex];
     part.gems[socketIndex] = gem;
-    this.gems[bagIndex] = previous; // 换下的宝石回填（可能是 null）
+    this.gems[bagIndex] = previous;
+    this.onChange?.();
     return true;
   }
 
@@ -80,9 +89,10 @@ export class WeaponInventory {
     const gem = part.gems[socketIndex];
     if (gem == null) return false;
     const empty = this.gems.indexOf(null);
-    if (empty < 0) return false; // 背包满
+    if (empty < 0) return false;
     this.gems[empty] = gem;
     part.gems[socketIndex] = null;
+    this.onChange?.();
     return true;
   }
 
@@ -91,6 +101,7 @@ export class WeaponInventory {
     const idx = this.gems.indexOf(null);
     if (idx < 0) return false;
     this.gems[idx] = gem;
+    this.onChange?.();
     return true;
   }
 
@@ -98,13 +109,15 @@ export class WeaponInventory {
   destroyGem(bagIndex: number): boolean {
     if (bagIndex < 0 || bagIndex >= GEM_BAG_SIZE || this.gems[bagIndex] == null) return false;
     this.gems[bagIndex] = null;
+    this.onChange?.();
     return true;
   }
 
-  // ---------- 换整套武器（首部位决定招式，这里四部位同时换成同一类型） ----------
+  // ---------- 换整套武器 ----------
 
   /** 换武器：四部位整套换成指定类型，保留词条/槽/宝石，仅改 weapon 字段 */
   setWeaponType(type: WeaponType) {
     for (const p of this.equipped) p.weapon = type;
+    this.onChange?.();
   }
 }

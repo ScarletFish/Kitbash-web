@@ -4,9 +4,19 @@ import { calculateStats, currentWeaponType } from './runtime';
 import { type WeaponStats, type WeaponType } from './types';
 
 class WeaponState {
-  readonly inv = new WeaponInventory();
+  private listeners = new Set<() => void>();
+  readonly inv = new WeaponInventory(() => this.emit());
   starterGiven = false;
   stats: WeaponStats = calculateStats(this.inv.equipped);
+
+  subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => { this.listeners.delete(fn); };
+  }
+
+  emit() {
+    this.listeners.forEach(fn => fn());
+  }
 
   // buff 截止时间戳（ms，由场景 time.now 设置）
   damageBuffUntil = 0;   // 剑 Q：增伤
@@ -17,6 +27,7 @@ class WeaponState {
   /** 装备/镶嵌/拆卸后调用，重算面板 */
   recalc() {
     this.stats = calculateStats(this.inv.equipped);
+    this.emit();
   }
 
   /** 当前武器类型（首部位决定招式） */
@@ -26,10 +37,7 @@ class WeaponState {
 
   /** 重置一局（新游戏） */
   reset() {
-    const fresh = new WeaponInventory();
-    this.inv.equipped = fresh.equipped;
-    this.inv.parts = fresh.parts;
-    this.inv.gems = fresh.gems;
+    this.inv.reset();
     this.damageBuffUntil = this.aspdBuffUntil = this.extraCrackUntil = this.holyStanceUntil = 0;
     this.starterGiven = false;
     this.recalc();

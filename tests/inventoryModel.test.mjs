@@ -100,3 +100,15 @@ test('换整套武器：四部位 weapon 字段全改，其他不变', () => {
   assert.ok(inv.equipped.every(p => p.weapon === W.Axe));
   assert.equal(inv.equipped[S.Mid].statValue, 9, '词条保留');
 });
+
+test('数据变更触发 onChange，失败操作不触发', () => {
+  let count = 0;
+  const inv = new WeaponInventory(() => { count++; });
+  count = 0;
+  assert.equal(inv.destroyPart(0), false);
+  assert.equal(count, 0);
+  assert.equal(inv.addPart(part(W.Axe, S.Mid)), true);
+  assert.equal(count, 1);
+  assert.equal(inv.destroyPart(0), true);
+  assert.equal(count, 2);
+});
