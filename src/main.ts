@@ -1,8 +1,15 @@
 import Phaser from 'phaser';
 import { MenuScene } from './scenes/MenuScene';
+import { HelpScene } from './scenes/HelpScene';
 import { GameScene } from './scenes/GameScene';
 import { OverlayUI } from './scenes/OverlayUI';
+import { PauseScene } from './scenes/PauseScene';
 import { CFG } from './config';
+
+const preventBrowserDefault = (e: Event) => e.preventDefault();
+document.addEventListener('contextmenu', preventBrowserDefault);
+document.addEventListener('dragstart', preventBrowserDefault);
+document.addEventListener('selectstart', preventBrowserDefault);
 
 new Phaser.Game({
   type: Phaser.AUTO,
@@ -22,5 +29,5 @@ new Phaser.Game({
     width: CFG.view.w,
     height: CFG.view.h,
   },
-  scene: [MenuScene, GameScene, OverlayUI],
+  scene: [MenuScene, HelpScene, GameScene, OverlayUI, PauseScene],
 });

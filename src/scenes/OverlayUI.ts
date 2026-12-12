@@ -3,11 +3,14 @@ import { CFG } from '../config';
 import { hex } from '../palette';
 import { pixelText } from '../textures';
 import { weaponState } from '../weapon/state';
+import { PART_BAG_SIZE, GEM_BAG_SIZE } from '../weapon/inventoryModel';
 import {
   PART_SLOTS, SLOT_NAMES, WEAPON_NAMES, GEM_NAMES,
-  type PartInstance, type GemType, type PartSlot, GemType as G,
+  type PartInstance, type GemType, type PartSlot, type WeaponStats, GemType as G,
 } from '../weapon/types';
 import { getBasic, getHeavy, getQ, getE } from '../weapon/skills';
+import { partTexKey } from '../weapon/partTextures';
+import { rollGoods, refreshCost, partSellValue, gemSellValue, type ShopItem } from '../weapon/shop';
 
 const P = CFG.palette;
 
@@ -18,14 +21,36 @@ type Pick =
   | { kind: 'socket'; slot: PartSlot; socket: number }
   | null;
 
-// 覆盖层：武器系统界面（四部位装备 / 部件包 / 宝石包）+ 商店。
+const H_SHOP = 268;
+const BAG_CELL = 30;
+const BAG_GAP = 2;
+const BAG_COLS = 5;
+const INV_W = 600, INV_H = 340;           // 背包面板尺寸
+const PART_ROWS = 4, GEM_ROWS = 3;        // 部件每页 4 行、宝石每页 3 行
+const PART_PAGE = BAG_COLS * PART_ROWS;   // 20 格
+const GEM_PAGE = BAG_COLS * GEM_ROWS;     // 15 格
+const PART_PAGES = Math.ceil(PART_BAG_SIZE / PART_PAGE);
+const GEM_PAGES = Math.ceil(GEM_BAG_SIZE / GEM_PAGE);
+const STAT_NAMES = ['生命', '攻击', '防御', '攻速'] as const;
+const GEM_EFFECTS = ['攻击 +3', '防御 +10%', '生命 +10', '攻速 +15%', '吸血 +10%', '炼金 +5', '混搭加成', '纯色加成'] as const;
+const GEM_COLORS: Record<number, number> = {
+  [G.Attack]: 0xff6b6b, [G.Defense]: 0x6b9fff, [G.Health]: 0x66dd88,
+  [G.AttackSpeed]: 0x66ddff, [G.Lifesteal]: 0xff88cc, [G.Alchemy]: 0xffd54f,
+  [G.Chaos]: 0xaa66ff, [G.Purity]: 0xf0f0ff,
+};
 export class OverlayUI extends Phaser.Scene {
   private mode: 'inventory' | 'shop' = 'inventory';
   private root!: Phaser.GameObjects.Container;
   private goldText?: Phaser.GameObjects.BitmapText;
   private pick: Pick = null;
-  private detailText?: Phaser.GameObjects.BitmapText;
+  private partPage = 0;
+  private gemPage = 0;
+  private shopGoods: ShopItem[] = [];
+  private refreshCount = 0;
+  private goodsLayer?: Phaser.GameObjects.Container;
   private layers: Phaser.GameObjects.GameObject[] = [];
+  private tooltip?: Phaser.GameObjects.Container;
+  private floatingTip?: Phaser.GameObjects.BitmapText;
 
   constructor() { super('overlay'); }
 
@@ -38,7 +63,16 @@ export class OverlayUI extends Phaser.Scene {
   init(data: { mode?: 'inventory' | 'shop' }) {
     this.mode = data?.mode ?? 'inventory';
     this.pick = null;
+    this.partPage = 0;
+    this.gemPage = 0;
     this.layers = [];
+    this.tooltip = undefined;
+    this.floatingTip = undefined;
+    this.goodsLayer = undefined;
+    if (this.mode === 'shop') {
+      this.shopGoods = rollGoods(4);
+      this.refreshCount = 0;
+    }
   }
 
   create() {
@@ -54,10 +88,33 @@ export class OverlayUI extends Phaser.Scene {
     this.input.keyboard?.on('keydown-ESC', () => this.close());
     this.input.keyboard?.on('keydown-B', () => this.close());
     this.input.keyboard?.on('keydown-I', () => this.close());
+
+    // 滚轮翻页：指针落在部件区或宝石区时，对该区翻页
+    if (this.mode === 'inventory') {
+      this.input.on('wheel', (pointer: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => {
+        if (this.scene.isPaused()) return;
+        const lx = pointer.x - CFG.view.w / 2;
+        const ly = pointer.y - CFG.view.h / 2;
+        const dir = dy > 0 ? 1 : -1;
+        // 部件区：leftX 起 5 列宽，顶部 4 行；宝石区在下方
+        const leftX = -INV_W / 2 + 16;
+        const partTop = -INV_H / 2 + 42 + 20;
+        const gemTop = -INV_H / 2 + 42 + 152 + 20;
+        const inCols = lx >= leftX && lx < leftX + BAG_COLS * (BAG_CELL + BAG_GAP);
+        const changed = (page: number, pages: number) => Phaser.Math.Clamp(page + dir, 0, pages - 1);
+        if (inCols && ly >= partTop && ly < partTop + PART_ROWS * (BAG_CELL + BAG_GAP)) {
+          const next = changed(this.partPage, PART_PAGES);
+          if (next !== this.partPage) { this.partPage = next; this.rebuildCurrent(); }
+        } else if (inCols && ly >= gemTop && ly < gemTop + GEM_ROWS * (BAG_CELL + BAG_GAP)) {
+          const next = changed(this.gemPage, GEM_PAGES);
+          if (next !== this.gemPage) { this.gemPage = next; this.rebuildCurrent(); }
+        }
+      });
+    }
   }
 
-  /** 清空并重建动态层（装备/背包变化后刷新） */
   private rebuild(game: any) {
+    this.hideTooltip();
     this.layers.forEach(o => o.destroy());
     this.layers = [];
     this.buildWeaponUI(game, true);
@@ -69,7 +126,46 @@ export class OverlayUI extends Phaser.Scene {
     return o;
   }
 
-  // ---------------- 武器系统界面 ----------------
+  private showTooltip(lines: string[], pointer: Phaser.Input.Pointer) {
+    this.hideTooltip();
+    const w = 196;
+    const h = 14 + lines.length * 18;
+    const x = Phaser.Math.Clamp(pointer.x + 14, 6, CFG.view.w - w - 6);
+    const y = Phaser.Math.Clamp(pointer.y + 14, 6, CFG.view.h - h - 6);
+    const items: Phaser.GameObjects.GameObject[] = [];
+    const g = this.add.graphics();
+    g.fillStyle(P.panelAlt, 0.98);
+    g.fillRoundedRect(x, y, w, h, 4);
+    g.lineStyle(1, P.accent, 0.85);
+    g.strokeRoundedRect(x, y, w, h, 4);
+    items.push(g);
+    lines.forEach((line, i) => {
+      items.push(pixelText(this, x + 8, y + 7 + i * 18, line, 16, i === 0 ? hex(P.accent) : hex(P.textBody)));
+    });
+    this.tooltip = this.add.container(0, 0, items).setDepth(1000);
+  }
+
+  private hideTooltip() {
+    this.tooltip?.destroy();
+    this.tooltip = undefined;
+  }
+
+  private partTooltip(part: PartInstance, equipped: boolean): string[] {
+    const gems = part.gems.filter(g => g != null).map(g => GEM_NAMES[g as GemType]).join('·');
+    const lines = [
+      `${SLOT_NAMES[part.slot]} · ${WEAPON_NAMES[part.weapon]}`,
+      `${STAT_NAMES[part.slot]} +${part.statValue}${part.slot >= 2 ? '%' : ''}`,
+      `宝石槽 ${part.socketCount}/4`,
+      gems ? `镶嵌 ${gems}` : (equipped ? '点击部位换部件' : '点击部位装备'),
+    ];
+    if (!equipped) lines.push(`右键卖出  ◆${partSellValue(part)}`);
+    return lines;
+  }
+
+  private gemTooltip(gem: GemType): string[] {
+    return [GEM_NAMES[gem], gem >= 6 ? '机制宝石' : '数值宝石', GEM_EFFECTS[gem], `右键卖出  ◆${gemSellValue(gem)}`];
+  }
+
   private buildWeaponUI(game: any, isRebuild = false) {
     const inv = weaponState.inv;
     const s = weaponState.stats;
@@ -85,212 +181,208 @@ export class OverlayUI extends Phaser.Scene {
       panel.fillRoundedRect(-W / 2, -H / 2, W, 4, 2);
       this.root.add(panel);
 
-      const title = pixelText(this, -W / 2 + 18, -H / 2 + 12, '杀戮拼装  /  武器与背包', 16, hex(P.accent));
-      this.root.add(title);
-      this.goldText = pixelText(this, W / 2 - 18, -H / 2 + 14, `◆${game.player?.gold ?? 0}`, 16, hex(P.gold)).setOrigin(1, 0);
+      this.root.add(pixelText(this, -W / 2 + 16, -H / 2 + 12, '杀戮拼装  /  武器与背包', 16, hex(P.accent)));
+      this.goldText = pixelText(this, W / 2 - 16, -H / 2 + 14, `◆${game.player?.gold ?? 0}`, 16, hex(P.gold)).setOrigin(1, 0);
       this.root.add(this.goldText);
     }
 
-    // ---- 四部位装备栏（横排 2×2，左上区）----
-    const slotW = 132, slotH = 54;
-    const eqStartX = -W / 2 + 18, eqStartY = -H / 2 + 44;
+    const leftX = -W / 2 + 16;
+    const rightX = leftX + 262;
+    const contentTop = -H / 2 + 42;
+
+    this.track(pixelText(this, leftX, contentTop, `部件包 ${this.partPage + 1}/${PART_PAGES}`, 16, hex(P.textMuted)));
+    this.drawPartBag(leftX, contentTop + 20, inv.parts);
+    this.track(pixelText(this, leftX, contentTop + 152, `宝石包 ${this.gemPage + 1}/${GEM_PAGES}`, 16, hex(P.textMuted)));
+    this.drawGemBag(leftX, contentTop + 172, inv.gems);
+
+    this.track(pixelText(this, rightX, contentTop, '武器预览', 16, hex(P.textMuted)));
+    this.drawWeaponPreview(rightX, contentTop + 20);
+    this.drawStatsSidebar(rightX + 206, contentTop + 20, s);
+
+    const hint = this.track(pixelText(this, 0, H / 2 - 18,
+      this.pick ? '已选中 · 点击目标部位/槽位放置，右键取消' : '点部件→点部位装备 · 点宝石→点槽位镶嵌 · 右键卖出 · ESC 关闭',
+      16, hex(P.textDim)));
+    hint.setOrigin(0.5);
+    if (this.pick) hint.setTint(Phaser.Display.Color.HexStringToColor(hex(P.accent)).color);
+  }
+
+  private drawWeaponPreview(x: number, y: number) {
+    const inv = weaponState.inv;
+    const rowH = 56, gap = 4, rowW = 194;
+    const rowY = (i: number) => y + i * (rowH + gap);
+    const isTarget = (slot: PartSlot) =>
+      this.pick?.kind === 'partBag' && inv.parts[this.pick.index]?.slot === slot;
+
     PART_SLOTS.forEach((slot, i) => {
-      const col = i % 2, row = Math.floor(i / 2);
-      const x = eqStartX + col * (slotW + 8), y = eqStartY + row * (slotH + 6);
-      this.drawEquipSlot(slot, x, y, slotW, slotH, inv.equipped[slot]);
+      const g = this.track(this.add.graphics());
+      const active = (this.pick?.kind === 'equipped' && this.pick.slot === slot) || isTarget(slot);
+      g.fillStyle(active ? P.slotSelected : P.slotFilled, active ? 0.92 : 0.86);
+      g.fillRoundedRect(x, rowY(i), rowW, rowH, 4);
     });
 
-    // ---- 面板属性 + 招式（右上区）----
-    const statX = eqStartX + 2 * (slotW + 8) + 6;
-    const statY = eqStartY;
-    const wname = WEAPON_NAMES[weaponState.weaponType];
+    // 每个格子以剪影风显示该部位真实的部件贴图（可混搭不同武器类型）
+    PART_SLOTS.forEach((slot, i) => {
+      const part = inv.equipped[slot];
+      const silhouette = this.track(this.add.image(x + 135, rowY(i) + rowH / 2, partTexKey(part.weapon, slot, 34)));
+      silhouette.setTint(P.accent).setAlpha(0.28).setScale(1.45);
+    });
+
+    PART_SLOTS.forEach((slot, i) => {
+      const ry = rowY(i);
+      const part = inv.equipped[slot];
+      const target = isTarget(slot);
+      const border = this.track(this.add.graphics());
+      border.lineStyle(target ? 2 : 1, target ? P.accent : P.border, 1);
+      border.strokeRoundedRect(x, ry, rowW, rowH, 4);
+
+      this.track(pixelText(this, x + 6, ry + 6, SLOT_NAMES[slot], 16, hex(P.accent)));
+      this.track(pixelText(this, x + 32, ry + 6, WEAPON_NAMES[part.weapon], 16, hex(P.text)));
+      this.track(pixelText(this, x + 32, ry + 28, `${STAT_NAMES[slot]}+${part.statValue}${slot >= 2 ? '%' : ''}`, 16, hex(P.textMuted)));
+
+      for (let k = 0; k < 4; k++) {
+        const gx = x + rowW - 22, gy = ry + 4 + k * 12;
+        const unlocked = k < part.socketCount;
+        const gem = part.gems[k];
+        const gemTarget = this.pick?.kind === 'gemBag' && unlocked;
+        const sg = this.track(this.add.graphics());
+        sg.fillStyle(gemTarget ? P.slotSelected : (gem != null ? GEM_COLORS[gem] : P.slotEmpty), 1);
+        sg.fillRoundedRect(gx, gy, 11, 11, 2);
+        sg.lineStyle(gemTarget ? 2 : 1, gemTarget ? P.accent : (unlocked ? P.borderLit : P.borderDim), 1);
+        sg.strokeRoundedRect(gx, gy, 11, 11, 2);
+        if (!unlocked) this.drawLock(gx, gy);
+        const zone = this.track(this.add.zone(gx + 5.5, gy + 5.5, 12, 12).setInteractive({ useHandCursor: true }));
+        zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
+          p.event.stopPropagation();
+          this.onSocketClick(slot, k);
+        });
+        zone.on('pointerover', (p: Phaser.Input.Pointer) => {
+          this.showTooltip(gem != null ? this.gemTooltip(gem) : [unlocked ? '空宝石槽' : '未解锁槽位', '宝石槽位', `点击${gem != null ? '拆下宝石' : '镶嵌宝石'}`], p);
+        });
+        zone.on('pointerout', () => this.hideTooltip());
+      }
+
+      const zone = this.track(this.add.zone(x + 98, ry + rowH / 2, 136, rowH).setInteractive({ useHandCursor: true }));
+      zone.on('pointerdown', (p: Phaser.Input.Pointer) => { p.event.stopPropagation(); this.onEquipClick(slot); });
+      zone.on('pointerover', (p: Phaser.Input.Pointer) => this.showTooltip(this.partTooltip(part, true), p));
+      zone.on('pointerout', () => this.hideTooltip());
+    });
+  }
+
+  private drawLock(gx: number, gy: number) {
+    const lock = this.track(this.add.graphics());
+    lock.fillStyle(P.textDim, 1);
+    lock.fillRect(gx + 3, gy + 2, 5, 1);
+    lock.fillRect(gx + 3, gy + 3, 1, 3);
+    lock.fillRect(gx + 7, gy + 3, 1, 3);
+    lock.fillRect(gx + 2, gy + 6, 7, 5);
+  }
+
+  private drawStatsSidebar(x: number, y: number, s: WeaponStats) {
+    const w = 92, h = 246;
+    const box = this.track(this.add.graphics());
+    box.fillStyle(P.panelAlt, 1);
+    box.fillRoundedRect(x, y, w, h, 5);
+    box.lineStyle(1, P.border, 1);
+    box.strokeRoundedRect(x, y, w, h, 5);
+
+    const lines = [
+      `生命+${s.bonusHealth}`,
+      `攻击+${s.bonusAttack}`,
+      `防御+${s.bonusDefensePercent}%`,
+      `攻速+${s.bonusAttackSpeedPercent}%`,
+      `吸血+${s.bonusLifestealPercent}%`,
+      `炼金+${s.alchemyGoldPerKill}`,
+    ];
+    lines.forEach((line, i) => {
+      this.track(pixelText(this, x + 6, y + 6 + i * 20, line, 16, hex(P.textBody)));
+    });
+
     const basic = getBasic(weaponState.weaponType);
     const heavy = getHeavy(weaponState.weaponType);
     const q = getQ(weaponState.weaponType);
     const e = getE(weaponState.weaponType);
-    const statText = this.track(pixelText(this, statX, statY,
-      `${wname} · 招式\n` +
-      `普攻 ${basic.name} ×${basic.mult}\n` +
-      `蓄力 ${heavy.name} ×${heavy.mult}\n` +
-      `Q ${q.name} · ${q.desc}\n` +
-      `E ${e.name} · ${e.desc}\n` +
-      `──────────\n` +
-      `生命+${s.bonusHealth} 攻击+${s.bonusAttack}\n` +
-      `防御+${s.bonusDefensePercent}% 攻速+${s.bonusAttackSpeedPercent}%\n` +
-      `吸血+${s.bonusLifestealPercent}% 炼金+${s.alchemyGoldPerKill}`,
-      16, hex(P.textBody)
-    ));
-    statText.setLineSpacing(0);
-
-    // ---- 部件包（20格，5列×4行，左下）----
-    const bagLabelY = eqStartY + 2 * (slotH + 6) + 6;
-    this.track(pixelText(this, -W / 2 + 18, bagLabelY, '部件包', 16, hex(P.textMuted)));
-    this.drawPartBag(-W / 2 + 18, bagLabelY + 20, inv.parts);
-
-    // ---- 宝石包（12格，4列×3行，中下）----
-    const gemLabelX = -W / 2 + 18 + BAG_CELL * 5 + BAG_GAP * 4 + 16;
-    this.track(pixelText(this, gemLabelX, bagLabelY, '宝石包', 16, hex(P.textMuted)));
-    this.drawGemBag(gemLabelX, bagLabelY + 20, inv.gems);
-
-    // ---- 详情 + 操作提示（右下）----
-    const detailX = gemLabelX + BAG_CELL * 4 + BAG_GAP * 3 + 16;
-    this.detailBox(detailX, bagLabelY, 250, 118);
-    this.detailText = this.track(pixelText(this, detailX + 8, bagLabelY + 8, this.detailContent(), 16, hex(P.textBody)));
-    this.detailText.setLineSpacing(3);
-
-    const hint = this.track(pixelText(this, 0, H / 2 - 18,
-      this.pick ? '已选中 · 点击目标部位/槽位放置，右键取消' : '点部件→点部位装备 · 点宝石→点槽位镶嵌 · 右键销毁 · ESC 关闭',
-      16, hex(P.textDim)));
-    hint.setOrigin(0.5);
-    if (this.pick) hint.setTint(Phaser.Display.Color.HexStringToColor(hex(P.accent)).color);
-
-    // 右键取消选中
-    this.input.mouse?.disableContextMenu();
-  }
-
-  private drawEquipSlot(slot: PartSlot, x: number, y: number, w: number, h: number, part: PartInstance | null) {
-    const selected = this.pick?.kind === 'equipped' && this.pick.slot === slot;
-    const g = this.track(this.add.graphics());
-    g.fillStyle(selected ? P.slotSelected : P.slotFilled, 1);
-    g.fillRoundedRect(x, y, w, h, 5);
-    g.lineStyle(selected ? 2 : 1, selected ? P.accent : P.border, 1);
-    g.strokeRoundedRect(x, y, w, h, 5);
-
-    if (!part) {
-      this.track(pixelText(this, x + w / 2, y + h / 2, `${SLOT_NAMES[slot]} · 空`, 16, hex(P.textDim)).setOrigin(0.5));
-      return;
-    }
-
-    const statName = ['生命', '攻击', '防御', '攻速'][slot];
-    const statVal = slot === 2 || slot === 3 ? `${part.statValue}%` : `${part.statValue}`;
-    const wname = WEAPON_NAMES[part.weapon];
-    this.track(pixelText(this, x + 8, y + 4, `${SLOT_NAMES[slot]} · ${wname}`, 16, hex(P.text)));
-    this.track(pixelText(this, x + 8, y + 28, `${statName} +${statVal}`, 16, hex(P.textMuted)));
-
-    // 4 个宝石槽（右下角，避开文字）
-    for (let i = 0; i < 4; i++) {
-      const gx = x + w - 52 + i * 13, gy = y + h - 20;
-      const unlocked = i < part.socketCount;
-      const gem = part.gems[i];
-      const sg = this.track(this.add.graphics());
-      sg.fillStyle(gem != null ? GEM_COLORS[gem] : (unlocked ? P.slotFilled : P.slotEmpty), 1);
-      sg.fillRoundedRect(gx, gy, 11, 11, 2);
-      sg.lineStyle(1, unlocked ? P.borderLit : P.borderDim, 1);
-      sg.strokeRoundedRect(gx, gy, 11, 11, 2);
-      if (!unlocked) {
-        const lock = this.track(this.add.graphics());
-        lock.fillStyle(P.textDim, 1);
-        lock.fillRect(gx + 3, gy + 2, 5, 1);
-        lock.fillRect(gx + 3, gy + 3, 1, 3);
-        lock.fillRect(gx + 7, gy + 3, 1, 3);
-        lock.fillRect(gx + 2, gy + 6, 7, 5);
-      }
-      // 槽位点击区
-      const zone = this.track(this.add.zone(gx + 5.5, gy + 5.5, 12, 12).setInteractive({ useHandCursor: true }));
-      zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
-        p.event.stopPropagation();
-        this.onSocketClick(slot, i);
-      });
-    }
-
-    // 装备部位点击区（点选卸下 / 作为目标）
-    const zone = this.track(this.add.zone(x + 34, y + h - 10, 68, 18).setInteractive({ useHandCursor: true }));
-    zone.on('pointerdown', (p: Phaser.Input.Pointer) => { p.event.stopPropagation(); this.onEquipClick(slot); });
+    this.track(pixelText(this, x + 6, y + 136, '招式', 16, hex(P.accent)));
+    [basic.name, heavy.name, q.name, e.name].forEach((name, i) => {
+      this.track(pixelText(this, x + 6, y + 158 + i * 20, name, 16, hex(P.textMuted)));
+    });
   }
 
   private drawPartBag(x: number, y: number, parts: (PartInstance | null)[]) {
-    const cell = BAG_CELL, gap = BAG_GAP, cols = 5;
-    parts.forEach((part, i) => {
-      const col = i % cols, row = Math.floor(i / cols);
-      const cx = x + col * (cell + gap), cy = y + row * (cell + gap);
-      const selected = this.pick?.kind === 'partBag' && this.pick.index === i;
+    const base = this.partPage * PART_PAGE;
+    for (let i = 0; i < PART_PAGE; i++) {
+      const global = base + i;
+      const part = parts[global];
+      const col = i % BAG_COLS, row = Math.floor(i / BAG_COLS);
+      const cx = x + col * (BAG_CELL + BAG_GAP), cy = y + row * (BAG_CELL + BAG_GAP);
+      const selected = this.pick?.kind === 'partBag' && this.pick.index === global;
       const g = this.track(this.add.graphics());
       g.fillStyle(selected ? P.slotSelected : (part ? P.slotFilled : P.slotEmpty), 1);
-      g.fillRoundedRect(cx, cy, cell, cell, 3);
+      g.fillRoundedRect(cx, cy, BAG_CELL, BAG_CELL, 3);
       g.lineStyle(selected ? 2 : 1, selected ? P.accent : (part ? P.borderLit : P.borderDim), 1);
-      g.strokeRoundedRect(cx, cy, cell, cell, 3);
+      g.strokeRoundedRect(cx, cy, BAG_CELL, BAG_CELL, 3);
       if (part) {
-        const icon = this.track(this.add.image(cx + cell / 2, cy + 8, PART_TEX[part.weapon]).setScale(0.6));
-        icon.setRotation(Math.PI / 4);
-        this.track(pixelText(this, cx + cell / 2, cy + cell - 16, SLOT_NAMES[part.slot] + part.statValue, 16, hex(P.textBody)).setOrigin(0.5, 0));
+        const key = partTexKey(part.weapon, part.slot, 34);
+        const icon = this.track(this.add.image(cx + BAG_CELL / 2, cy + BAG_CELL / 2, key));
+        const scale = (BAG_CELL - 6) / Math.max(icon.width, icon.height);
+        icon.setScale(scale);
       }
-      const zone = this.track(this.add.zone(cx + cell / 2, cy + cell / 2, cell, cell).setInteractive({ useHandCursor: true }));
+      const zone = this.track(this.add.zone(cx + BAG_CELL / 2, cy + BAG_CELL / 2, BAG_CELL, BAG_CELL).setInteractive({ useHandCursor: true }));
       zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
-        if (p.rightButtonDown()) this.destroyPart(i);
-        else this.pick = { kind: 'partBag', index: i };
+        if (p.rightButtonDown()) this.sellPart(global);
+        else this.pick = { kind: 'partBag', index: global };
         this.rebuildCurrent();
       });
-    });
+      zone.on('pointerover', (p: Phaser.Input.Pointer) => {
+        if (part) this.showTooltip(this.partTooltip(part, false), p);
+      });
+      zone.on('pointerout', () => this.hideTooltip());
+    }
   }
 
   private drawGemBag(x: number, y: number, gems: (GemType | null)[]) {
-    const cell = BAG_CELL, gap = BAG_GAP, cols = 4;
-    gems.forEach((gem, i) => {
-      const col = i % cols, row = Math.floor(i / cols);
-      const cx = x + col * (cell + gap), cy = y + row * (cell + gap);
-      const selected = this.pick?.kind === 'gemBag' && this.pick.index === i;
+    const base = this.gemPage * GEM_PAGE;
+    for (let i = 0; i < GEM_PAGE; i++) {
+      const global = base + i;
+      const gem = gems[global];
+      const col = i % BAG_COLS, row = Math.floor(i / BAG_COLS);
+      const cx = x + col * (BAG_CELL + BAG_GAP), cy = y + row * (BAG_CELL + BAG_GAP);
+      const selected = this.pick?.kind === 'gemBag' && this.pick.index === global;
       const g = this.track(this.add.graphics());
       g.fillStyle(selected ? P.slotSelected : (gem != null ? P.slotFilled : P.slotEmpty), 1);
-      g.fillRoundedRect(cx, cy, cell, cell, 3);
+      g.fillRoundedRect(cx, cy, BAG_CELL, BAG_CELL, 3);
       g.lineStyle(selected ? 2 : 1, selected ? P.accent : (gem != null ? P.borderLit : P.borderDim), 1);
-      g.strokeRoundedRect(cx, cy, cell, cell, 3);
+      g.strokeRoundedRect(cx, cy, BAG_CELL, BAG_CELL, 3);
       if (gem != null) {
-        this.track(this.add.circle(cx + cell / 2, cy + cell / 2, 6, GEM_COLORS[gem]));
+        const dot = this.track(this.add.circle(cx + BAG_CELL / 2, cy + BAG_CELL / 2, 7, GEM_COLORS[gem]));
+        dot.setStrokeStyle(1, P.borderLit, 1);
       }
-      const zone = this.track(this.add.zone(cx + cell / 2, cy + cell / 2, cell, cell).setInteractive({ useHandCursor: true }));
+      const zone = this.track(this.add.zone(cx + BAG_CELL / 2, cy + BAG_CELL / 2, BAG_CELL, BAG_CELL).setInteractive({ useHandCursor: true }));
       zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
-        if (p.rightButtonDown()) this.destroyGem(i);
-        else this.pick = { kind: 'gemBag', index: i };
+        if (p.rightButtonDown()) this.sellGem(global);
+        else this.pick = { kind: 'gemBag', index: global };
         this.rebuildCurrent();
       });
-    });
-  }
-
-  private detailBox(x: number, y: number, w: number, h: number) {
-    const g = this.track(this.add.graphics());
-    g.fillStyle(P.panelAlt, 1); g.fillRoundedRect(x, y, w, h, 5);
-    g.lineStyle(1, P.border, 1); g.strokeRoundedRect(x, y, w, h, 5);
-  }
-
-  private detailContent(): string {
-    if (!this.pick) return '点击物品查看详情\n\n部件装到对应部位\n宝石镶到解锁槽位';
-    const inv = weaponState.inv;
-    if (this.pick.kind === 'partBag') {
-      const p = inv.parts[this.pick.index];
-      if (!p) return '空格子';
-      return `${SLOT_NAMES[p.slot]}部件 · ${WEAPON_NAMES[p.weapon]}\n` +
-        `${['生命','攻击','防御','攻速'][p.slot]} +${p.statValue}${p.slot >= 2 ? '%' : ''}\n` +
-        `宝石槽 ${p.socketCount}/4\n点击对应部位装备`;
+      zone.on('pointerover', (p: Phaser.Input.Pointer) => {
+        if (gem != null) this.showTooltip(this.gemTooltip(gem), p);
+      });
+      zone.on('pointerout', () => this.hideTooltip());
     }
-    if (this.pick.kind === 'gemBag') {
-      const gem = inv.gems[this.pick.index];
-      if (gem == null) return '空格子';
-      return `${GEM_NAMES[gem]}\n${gem >= 6 ? '机制宝石' : '数值宝石'}\n点击装备槽位镶嵌`;
-    }
-    if (this.pick.kind === 'equipped') {
-      const p = inv.equipped[this.pick.slot];
-      return p ? `${SLOT_NAMES[p.slot]} · ${WEAPON_NAMES[p.weapon]}\n点击已装的部件可卸下` : '';
-    }
-    return '';
   }
 
   private onEquipClick(slot: PartSlot) {
     const inv = weaponState.inv;
     if (this.pick?.kind === 'partBag') {
-      // 装上部件
       inv.equipPart(this.pick.index, slot);
       this.pick = null;
       weaponState.recalc();
       (this.scene.get('game') as any).player?.refreshStats();
     } else if (this.pick?.kind === 'gemBag') {
-      // 点部位时若选中宝石，默认镶到第一个解锁空槽
       const part = inv.equipped[slot];
       const empty = part.gems.findIndex((g, i) => i < part.socketCount && g == null);
       if (empty >= 0) { inv.socketGem(this.pick.index, slot, empty); this.pick = null; weaponState.recalc(); }
     } else {
-      // 未选中：选中该部位（查看 / 后续操作）
       this.pick = { kind: 'equipped', slot };
     }
     this.rebuildCurrent();
@@ -304,31 +396,52 @@ export class OverlayUI extends Phaser.Scene {
         weaponState.recalc();
       }
     } else if (this.pick == null) {
-      // 拆宝石
       inv.unsocketGem(slot, socket);
       weaponState.recalc();
     }
     this.rebuildCurrent();
   }
 
-  private destroyPart(index: number) {
+  private sellPart(index: number) {
+    const part = weaponState.inv.parts[index];
+    if (!part) return;
+    const price = partSellValue(part);
     weaponState.inv.destroyPart(index);
+    const game = this.scene.get('game') as any;
+    game.player.gold += price;
     this.pick = null;
-    this.rebuildCurrent();
-  }
-  private destroyGem(index: number) {
-    weaponState.inv.destroyGem(index);
-    this.pick = null;
-    this.rebuildCurrent();
+    this.goldText?.setText(`◆${game.player.gold}`);
+    this.showFloatingTip(`卖出部件  ◆+${price}`, -INV_H / 2 + 34, hex(P.gold));
   }
 
-  /** 刷新当前界面（保留面板底） */
+  private sellGem(index: number) {
+    const gem = weaponState.inv.gems[index];
+    if (gem == null) return;
+    const price = gemSellValue(gem);
+    weaponState.inv.destroyGem(index);
+    const game = this.scene.get('game') as any;
+    game.player.gold += price;
+    this.pick = null;
+    this.goldText?.setText(`◆${game.player.gold}`);
+    this.showFloatingTip(`卖出宝石  ◆+${price}`, -INV_H / 2 + 34, hex(P.gold));
+  }
+
+  private showFloatingTip(msg: string, y: number, color: string) {
+    this.floatingTip?.destroy();
+    const t = pixelText(this, CFG.view.w / 2, CFG.view.h / 2 + y, msg, 16, color)
+      .setOrigin(0.5).setDepth(2000);
+    this.floatingTip = t;
+    this.time.delayedCall(900, () => {
+      t.destroy();
+      if (this.floatingTip === t) this.floatingTip = undefined;
+    });
+  }
+
   private rebuildCurrent() {
     const game = this.scene.get('game') as any;
     this.rebuild(game);
   }
 
-  // ---------------- 商店（保持轻量） ----------------
   private buildShop(game: any) {
     const W = 466, H = 268;
     const panel = this.add.graphics();
@@ -336,43 +449,59 @@ export class OverlayUI extends Phaser.Scene {
     panel.lineStyle(2, P.accent, 0.6); panel.strokeRoundedRect(-W / 2, -H / 2, W, H, 8);
     panel.fillStyle(P.accent, 0.9); panel.fillRoundedRect(-W / 2, -H / 2, W, 4, 2);
     this.root.add(panel);
-    const title = pixelText(this, -W / 2 + 20, -H / 2 + 14, '商店  /  SHOP', 16, hex(P.accent));
-    this.root.add(title);
-    this.goldText = pixelText(this, W / 2 - 20, -H / 2 + 16, `◆${game.player?.gold ?? 0}`, 16, hex(P.gold)).setOrigin(1, 0);
+    this.root.add(pixelText(this, -W / 2 + 20, -H / 2 + 14, '商店  /  SHOP', 16, hex(P.accent)));
+    this.goldText = pixelText(this, W / 2 - 128, -H / 2 + 19, `◆${game.player?.gold ?? 0}`, 16, hex(P.gold)).setOrigin(1, 0.5);
     this.root.add(this.goldText);
 
-    const goods = [
-      { name: '生命药水', price: 6, color: '#e05252', effect: '恢复 8 点生命' },
-      { name: '力量宝石', price: 12, color: '#ff8844', effect: '攻击宝石 ×1' },
-      { name: '迅捷宝石', price: 15, color: hex(P.energy), effect: '攻速宝石 ×1' },
-      { name: '部件箱', price: 10, color: hex(P.accent), effect: '随机部件 ×1' },
-    ];
-    goods.forEach((item, i) => {
+    // 刷新按钮：价格随刷新次数递增
+    const rfCost = refreshCost(this.refreshCount);
+    const rfBtn = this.add.graphics();
+    rfBtn.fillStyle(0x6a4a2a, 1); rfBtn.fillRoundedRect(W / 2 - 116, -H / 2 + 8, 100, 22, 4);
+    this.root.add(rfBtn);
+    this.root.add(pixelText(this, W / 2 - 66, -H / 2 + 19, `刷新 ◆${rfCost}`, 16, '#ffe0a0').setOrigin(0.5));
+    const rfZone = this.add.zone(W / 2 - 66, -H / 2 + 19, 100, 22).setInteractive({ useHandCursor: true });
+    rfZone.on('pointerdown', () => {
+      if ((game.player?.gold ?? 0) < rfCost) { this.shopTip('金币不足'); return; }
+      game.player.gold -= rfCost;
+      this.refreshCount += 1;
+      this.shopGoods = rollGoods(4);
+      this.goldText?.setText(`◆${game.player.gold}`);
+      this.drawGoods(game);
+      this.shopTip('已刷新商品');
+    });
+    this.root.add(rfZone);
+
+    this.drawGoods(game);
+    this.root.add(pixelText(this, 0, H / 2 - 18, 'ESC / 点击空白处关闭', 16, hex(P.textDim)).setOrigin(0.5));
+  }
+
+  private drawGoods(game: any) {
+    this.goodsLayer?.destroy();
+    this.goodsLayer = this.add.container(0, 0);
+    this.root.add(this.goodsLayer);
+
+    this.shopGoods.forEach((item, i) => {
       const col = i % 2, row = Math.floor(i / 2);
-      const x = -190 + col * 205, y = -70 + row * 88;
+      const x = -190 + col * 205, y = -72 + row * 92;
       const g = this.add.graphics();
-      g.fillStyle(P.panelAlt, 1); g.fillRoundedRect(x, y, 190, 74, 5);
-      g.lineStyle(1, P.border, 1); g.strokeRoundedRect(x, y, 190, 74, 5);
-      this.root.add(g);
-      const dot = this.add.circle(x + 20, y + 24, 9, Phaser.Display.Color.HexStringToColor(item.color).color);
-      this.root.add(dot);
-      const name = pixelText(this, x + 38, y + 12, item.name, 16, hex(P.text));
-      const effect = pixelText(this, x + 38, y + 32, item.effect, 16, hex(P.textDim));
-      this.root.add([name, effect]);
-      const price = pixelText(this, x + 178, y + 14, `◆${item.price}`, 16, hex(P.gold)).setOrigin(1, 0);
-      this.root.add(price);
+      g.fillStyle(P.panelAlt, 1); g.fillRoundedRect(x, y, 190, 84, 5);
+      g.lineStyle(1, P.border, 1); g.strokeRoundedRect(x, y, 190, 84, 5);
+      this.goodsLayer!.add(g);
+      const dot = this.add.circle(x + 20, y + 20, 9, Phaser.Display.Color.HexStringToColor(item.color).color);
+      this.goodsLayer!.add(dot);
+      this.goodsLayer!.add(pixelText(this, x + 38, y + 8, item.name, 16, hex(P.text)));
+      this.goodsLayer!.add(pixelText(this, x + 38, y + 28, item.effect, 16, hex(P.textDim)));
+      this.goodsLayer!.add(pixelText(this, x + 178, y + 8, `◆${item.price}`, 16, hex(P.gold)).setOrigin(1, 0));
       const btn = this.add.graphics();
-      btn.fillStyle(0x2a6a4a, 1); btn.fillRoundedRect(x + 118, y + 44, 64, 22, 4);
-      this.root.add(btn);
-      const buy = pixelText(this, x + 150, y + 55, '购买', 16, '#c8ffe0').setOrigin(0.5);
-      this.root.add(buy);
-      const zone = this.add.zone(x + 150, y + 55, 64, 22).setInteractive({ useHandCursor: true });
+      btn.fillStyle(0x2a6a4a, 1); btn.fillRoundedRect(x + 104, y + 52, 72, 24, 4);
+      this.goodsLayer!.add(btn);
+      this.goodsLayer!.add(pixelText(this, x + 140, y + 64, '购买', 16, '#c8ffe0').setOrigin(0.5));
+      const zone = this.add.zone(x + 140, y + 64, 72, 24).setInteractive({ useHandCursor: true });
       zone.on('pointerdown', () => {
         if ((game.player?.gold ?? 0) < item.price) { this.shopTip('金币不足'); return; }
         game.player.gold -= item.price;
-        if (item.name === '生命药水') game.player.heal(8);
-        else if (item.name === '力量宝石') weaponState.inv.addGem(G.Attack);
-        else if (item.name === '迅捷宝石') weaponState.inv.addGem(G.AttackSpeed);
+        if (item.kind === 'potion') game.player.heal(8);
+        else if (item.kind === 'gem') weaponState.inv.addGem(item.gem!);
         else {
           const slot = PART_SLOTS[Math.floor(Math.random() * 4)];
           weaponState.inv.addPart({
@@ -384,32 +513,20 @@ export class OverlayUI extends Phaser.Scene {
         this.goldText?.setText(`◆ ${game.player.gold}`);
         this.shopTip('购买成功！');
       });
-      this.root.add(zone);
+      this.goodsLayer!.add(zone);
     });
-    const hint = pixelText(this, 0, H / 2 - 18, 'ESC / 点击空白处关闭', 16, hex(P.textDim)).setOrigin(0.5);
-    this.root.add(hint);
   }
 
   private shopTip(msg: string) {
-    const t = pixelText(this, 0, -H_SHOP / 2 + 42, msg, 16, hex(P.accent)).setOrigin(0.5).setDepth(100);
-    this.root.add(t);
-    this.time.delayedCall(1000, () => t.destroy());
+    this.showFloatingTip(msg, -H_SHOP / 2 + 42, hex(P.accent));
   }
 
   private close() {
-    // 刷新玩家属性（可能装备变化）
+    this.hideTooltip();
+    this.floatingTip?.destroy();
+    this.floatingTip = undefined;
     (this.scene.get('game') as any).player?.refreshStats();
     this.scene.resume('game');
     this.scene.stop();
   }
 }
-
-const H_SHOP = 268;
-const BAG_CELL = 30;
-const BAG_GAP = 2;
-const GEM_COLORS: Record<number, number> = {
-  [G.Attack]: 0xff6b6b, [G.Defense]: 0x6b9fff, [G.Health]: 0x66dd88,
-  [G.AttackSpeed]: 0x66ddff, [G.Lifesteal]: 0xff88cc, [G.Alchemy]: 0xffd54f,
-  [G.Chaos]: 0xaa66ff, [G.Purity]: 0xf0f0ff,
-};
-const PART_TEX = ['sword', 'spear', 'axe'];

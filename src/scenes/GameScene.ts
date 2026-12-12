@@ -5,7 +5,7 @@ import { buildTextures, pixelText } from '../textures';
 import { Player } from '../entities/Player';
 import { Enemy } from '../entities/Enemy';
 import { weaponState } from '../weapon/state';
-import { type MoveDef } from '../weapon/skills';
+import { getHeavy, type MoveDef } from '../weapon/skills';
 import { rollPart, rollGem } from '../weapon/catalog';
 import { PartSlot, WeaponType as WT } from '../weapon/types';
 
@@ -42,6 +42,9 @@ export class GameScene extends Phaser.Scene {
   private hudTexts: Record<string, Phaser.GameObjects.BitmapText> = {};
   private toast?: Phaser.GameObjects.BitmapText;
   private toastTimer?: Phaser.Time.TimerEvent;
+  private chargeTip?: Phaser.GameObjects.Container;
+  private chargeBar?: Phaser.GameObjects.Graphics;
+  private chargeText?: Phaser.GameObjects.BitmapText;
 
   constructor() { super('game'); }
 
@@ -71,15 +74,25 @@ export class GameScene extends Phaser.Scene {
     this.spawnTimer = 0;
     this.showToast(`第 ${this.layer} 层 · 敌人来袭`, P.accent);
 
-    // 快捷键：B 呼叫商店，I 打开背包（演示 UI）
+    // 快捷键：B 商店，I 背包，ESC 暂停
     this.input.keyboard?.on('keydown-B', () => this.openOverlay('shop'));
     this.input.keyboard?.on('keydown-I', () => this.openOverlay('inventory'));
+    this.input.keyboard?.on('keydown-ESC', () => {
+      if (this.scene.isActive('overlay')) return;
+      this.openPause();
+    });
   }
 
   private openOverlay(mode: 'shop' | 'inventory') {
     if (this.scene.isActive('overlay')) return;
     this.scene.pause();
     this.scene.launch('overlay', { mode });
+  }
+
+  private openPause() {
+    if (this.scene.isActive('pause')) return;
+    this.scene.pause();
+    this.scene.launch('pause');
   }
 
   // ---------- 房间 ----------
@@ -120,6 +133,7 @@ export class GameScene extends Phaser.Scene {
         this.executeMove(def, cx, cy, a, dmgMult);
       }
     };
+    this.player.onChargeChange = (charging, ratio) => this.updateChargeTip(charging, ratio);
     this.player.onDodge = () => this.burst(this.player.x, this.player.y, P.accent, 6);
     this.player.onDeath = () => {
       this.showToast('YOU DIED', 0xff4444);
@@ -150,7 +164,7 @@ export class GameScene extends Phaser.Scene {
     this.hudTexts.gold = mk(232, 34);
     this.hudTexts.wave = mk(CFG.view.w - 12, 12, 1);
     this.hudTexts.hint = mk(CFG.view.w / 2, CFG.view.h - 22, 0.5);
-    this.hudTexts.hint.setText('左键攻击  Q/E 技能  Shift 翻滚  I 背包  B 商店');
+    this.hudTexts.hint.setText('左键普攻  长按蓄力  Q/E 技能  Shift 翻滚  I 背包  B 商店  ESC 暂停');
     this.hudTexts.hint.setTint(Phaser.Display.Color.HexStringToColor(hex(P.textDim)).color);
   }
 
@@ -333,6 +347,34 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5).setDepth(60);
     this.tweens.add({ targets: this.toast, y: 68, alpha: 0, delay: 700, duration: 700,
       onComplete: () => { this.toast?.destroy(); this.toast = undefined; } });
+  }
+
+  /** 蓄力 tooltip：跟随玩家头顶，显示招式名与蓄力进度 */
+  private updateChargeTip(charging: boolean, ratio: number) {
+    if (charging && !this.chargeTip) {
+      this.chargeTip = this.add.container(0, 0).setDepth(62).setScrollFactor(0);
+      const bg = this.add.graphics();
+      bg.fillStyle(0x000000, 0.85);
+      bg.fillRoundedRect(-52, -14, 104, 26, 3);
+      bg.lineStyle(1, P.accent, 0.7);
+      bg.strokeRoundedRect(-52, -14, 104, 26, 3);
+      this.chargeBar = this.add.graphics();
+      const heavy = getHeavy(weaponState.weaponType);
+      this.chargeText = pixelText(this, 0, -11, `${heavy.name} 蓄力`, 16, hex(P.accent)).setOrigin(0.5, 0);
+      this.chargeTip.add([bg, this.chargeBar, this.chargeText]);
+    }
+    if (!charging) {
+      this.chargeTip?.destroy();
+      this.chargeTip = this.chargeBar = this.chargeText = undefined;
+      return;
+    }
+    this.chargeTip!.setPosition(this.player.x, this.player.y - 34);
+    const pct = Math.round(ratio * 100);
+    this.chargeText!.setText(`${getHeavy(weaponState.weaponType).name}  ${pct}%`);
+    const g = this.chargeBar!;
+    g.clear();
+    g.fillStyle(0x333333, 1); g.fillRect(-46, 4, 92, 5);
+    g.fillStyle(ratio >= 1 ? 0xffd24a : P.accent, 1); g.fillRect(-46, 4, 92 * ratio, 5);
   }
 
   // ---------- 主循环 ----------

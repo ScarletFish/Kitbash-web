@@ -6,8 +6,8 @@ import {
 } from './types';
 import { makeInitialWeapon } from './catalog';
 
-export const PART_BAG_SIZE = 20;
-export const GEM_BAG_SIZE = 12;
+export const PART_BAG_SIZE = 60;
+export const GEM_BAG_SIZE = 45;
 
 export class WeaponInventory {
   /** 四部位装备栏，索引对应 PartSlot，永远非空 */

@@ -15,6 +15,7 @@ export class Enemy {
   private windupUntil = 0;
   private winding = false;
   private telegraph?: Phaser.GameObjects.Graphics;
+  private hpBar?: Phaser.GameObjects.Graphics;
   private stunnedUntil = 0;
   private ringCount = 0;
 
@@ -42,6 +43,19 @@ export class Enemy {
     this.damage = spec.damage;
     this.nextAtk = scene.time.now + 600 + Math.random() * 800;
     this.telegraph = scene.add.graphics().setDepth(14);
+    this.hpBar = scene.add.graphics().setDepth(16);
+    this.drawHpBar();
+  }
+
+  /** 头顶血条：Boss 更宽，跟随本帧位置 */
+  private drawHpBar() {
+    const g = this.hpBar!;
+    const w = this.isBoss ? 40 : 20;
+    const y = this.y - (this.isBoss ? 24 : 15);
+    const ratio = Math.max(0, this.hp / this.maxHp);
+    g.clear();
+    g.fillStyle(0x000000, 0.8); g.fillRect(this.x - w / 2 - 1, y - 1, w + 2, 5);
+    g.fillStyle(this.isBoss ? 0xff4444 : 0x8fd468, 1); g.fillRect(this.x - w / 2, y, w * ratio, 3);
   }
 
   get x() { return this.sprite.x; }
@@ -52,6 +66,7 @@ export class Enemy {
   update(time: number, delta: number, playerX: number, playerY: number) {
     if (this.isDead) return;
     this.telegraph!.clear();
+    this.drawHpBar();
 
     if (time < this.stunnedUntil) {
       this.body.setVelocity(0, 0);
@@ -182,6 +197,8 @@ export class Enemy {
     this.body.setVelocity(this.body.velocity.x * 0.3, this.body.velocity.y * 0.3);
     if (this.isDead) {
       this.telegraph?.destroy();
+      this.hpBar?.destroy();
+      this.hpBar = undefined;
       this.onDeath?.(this);
     }
     return true;
@@ -191,6 +208,7 @@ export class Enemy {
 
   destroy() {
     this.telegraph?.destroy();
+    this.hpBar?.destroy();
     this.sprite.destroy();
   }
 }

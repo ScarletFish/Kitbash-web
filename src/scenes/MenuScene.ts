@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { buildTextures, pixelText } from '../textures';
+import { loadPartTextures } from '../weapon/partTextures';
 import { CFG } from '../config';
 import { hex } from '../palette';
 
@@ -13,6 +14,7 @@ export class MenuScene extends Phaser.Scene {
 
   preload() {
     this.load.bitmapFont('vonwaon', 'fonts/vonwaon.png', 'fonts/vonwaon.fnt');
+    loadPartTextures(this);
   }
 
   create() {
@@ -47,19 +49,10 @@ export class MenuScene extends Phaser.Scene {
       this.time.delayedCall(260, () => this.scene.start('game', { layer: 1 }));
     });
 
-    // 操作说明面板
-    const panel = this.add.graphics();
-    panel.fillStyle(0xffffff, 0.03);
-    panel.fillRoundedRect(CFG.view.w / 2 - 210, 246, 420, 90, 6);
-    panel.lineStyle(1, 0xffffff, 0.08);
-    panel.strokeRoundedRect(CFG.view.w / 2 - 210, 246, 420, 90, 6);
-    const controls = [
-      'WASD / 方向键   移动',
-      '鼠标朝向  ·  左键挥砍  ·  Shift 翻滚（无敌帧）',
-      '清场后踩传送门进入下一层  ·  每 3 层一个 Boss',
-    ];
-    controls.forEach((c, i) => {
-      pixelText(this, CFG.view.w / 2, 260 + i * 22, c, 16, i === 0 ? hex(P.textBody) : hex(P.textDim)).setOrigin(0.5, 0);
+    // 操作说明入口
+    this.makeButton(CFG.view.w / 2, 252, 160, 34, '操作说明', false, () => {
+      this.cameras.main.fadeOut(200, 0, 0, 0);
+      this.time.delayedCall(210, () => this.scene.start('help'));
     });
 
     pixelText(this, CFG.view.w / 2, CFG.view.h - 24, 'Phaser 4 · 纯代码程序化像素美术', 16, hex(P.textDim)).setOrigin(0.5);

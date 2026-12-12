@@ -2,12 +2,13 @@ import Phaser from 'phaser';
 import { CFG } from '../config';
 import { weaponState } from '../weapon/state';
 import { getBasic, getHeavy, getQ, getE, type MoveDef, type BuffDef } from '../weapon/skills';
+import { WeaponView } from '../weapon/weaponView';
 
 // 玩家：加速度移动 + 鼠标朝向 + 三武器招式（普攻/蓄力重击/Q/E）+ 翻滚无敌帧
 export class Player {
   scene: Phaser.Scene;
   sprite: Phaser.Physics.Arcade.Sprite;
-  weapon: Phaser.GameObjects.Image;
+  weapon: WeaponView;
   body: Phaser.Physics.Arcade.Body;
 
   hp: number = CFG.player.hpMax;
@@ -23,8 +24,10 @@ export class Player {
   private lastHit = 0;
   private dodgeUntil = 0;
   private invulnUntil = 0;
-  private attackHeldSince = 0;   // 左键按下时刻（蓄力用）
-  private attackHeld = false;
+  private attackHeld = false;    // 左键/空格按住状态
+  private chargeSince = 0;       // 按下时刻（蓄力计时起点）
+  isCharging = false;
+  chargeRatio = 0;
   facing = 0;
 
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
@@ -36,6 +39,7 @@ export class Player {
   onSkillE?: (def: MoveDef, x: number, y: number, angle: number, targetX: number, targetY: number, dmgMult: number) => void;
   onDodge?: () => void;
   onDeath?: () => void;
+  onChargeChange?: (charging: boolean, ratio: number) => void;
 
   constructor(scene: Phaser.Scene, x: number, y: number) {
     this.scene = scene;
@@ -45,7 +49,7 @@ export class Player {
     this.body.setSize(12, 14);
     this.body.setOffset(2, 4);
 
-    this.weapon = scene.add.image(x, y, 'sword').setOrigin(0.5, 0.85).setDepth(21);
+    this.weapon = new WeaponView(scene, x, y);
     this.syncWeaponTexture();
 
     const kb = scene.input.keyboard!;
@@ -57,10 +61,9 @@ export class Player {
     };
   }
 
-  /** 按当前武器类型切换手持贴图 */
+  /** 换装备后逐段刷新手持贴图 */
   syncWeaponTexture() {
-    const w = weaponState.weaponType;
-    this.weapon.setTexture(w === 1 ? 'spear' : w === 2 ? 'axe' : 'sword');
+    this.weapon.setParts(weaponState.inv.equipped);
   }
 
   /** 面板攻速百分比（100 = 原速） */
@@ -137,37 +140,44 @@ export class Player {
     // E 技能
     if (Phaser.Input.Keyboard.JustDown(k.E)) this.tryCastE(time, w, world);
 
-    // 左键 / 空格：点按=普攻，按住蓄力=重击（松手释放）
+    // 左键 / 空格：按下普攻；按住 >200ms 进入蓄力态（停止普攻连发）；松手释放重击
+    // 蓄满时长按武器：剑/枪 2s、斧 1.5s；倍率剑 1.5→2.5、枪/斧 1.5→2.0
     const held = ptr.leftButtonDown() || k.SPACE.isDown;
     if (held && !this.attackHeld) {
-      // 按下瞬间：尝试普攻
       this.attackHeld = true;
-      this.attackHeldSince = time;
+      this.chargeSince = time;
       this.tryBasic(time, w);
     } else if (held && this.attackHeld) {
-      // 持续按住：普攻按冷却连发（普通攻击不会因蓄力停止）
-      const basic = getBasic(w);
-      if (time > this.lastAttack + this.effectiveCd(basic.cd)) this.tryBasic(time, w);
+      const heldTime = time - this.chargeSince;
+      const chargeMs = w === 2 ? 1500 : 2000;
+      if (heldTime >= 200) {
+        // 蓄力态：停止普攻连发，更新蓄力进度
+        this.chargeRatio = Math.min(1, heldTime / chargeMs);
+        this.isCharging = true;
+        this.onChargeChange?.(true, this.chargeRatio);
+      } else {
+        // 短按窗口：按冷却普攻连发
+        const basic = getBasic(w);
+        if (time > this.lastAttack + this.effectiveCd(basic.cd)) this.tryBasic(time, w);
+      }
     } else if (!held && this.attackHeld) {
-      // 松手：若按住超过蓄力阈值则释放重击
+      // 松手：蓄力态则释放重击，否则只有按下时的普攻
       this.attackHeld = false;
-      const heldTime = time - this.attackHeldSince;
-      if (heldTime >= 380 && time > this.lastHeavy + 400) {
-        this.tryHeavy(time, w, heldTime);
+      if (this.isCharging) {
+        this.isCharging = false;
+        this.onChargeChange?.(false, 0);
+        if (time > this.lastHeavy + 300) {
+          const mult = w === 0 ? 1.5 + this.chargeRatio : 1.5 + this.chargeRatio * 0.5;
+          this.tryHeavy(time, w, mult);
+        }
       }
     }
 
-    // 武器跟随
+    // 四段武器跟随鼠标（末部件为轴心），动作由招式触发
     const reach = this.isDodging ? 12 : 16;
-    this.weapon.setPosition(
-      this.x + Math.cos(this.facing) * reach,
-      this.y + Math.sin(this.facing) * reach
-    );
-    this.weapon.setRotation(this.facing + Math.PI / 2);
-    if (held && time < this.lastAttack + 120) {
-      // 攻击瞬间摆动手臂
-      this.weapon.setRotation(this.facing + Math.PI / 2 - 0.6 + (time - this.lastAttack) / 120 * 1.2);
-    }
+    this.weapon.setAim(this.facing);
+    this.weapon.setPosition(this.x + Math.cos(this.facing) * reach, this.y + Math.sin(this.facing) * reach);
+    this.weapon.update(time, delta);
 
     // 受击闪烁
     this.sprite.setAlpha(this.isInvulnerable ? (Math.floor(time / 60) % 2 ? 0.4 : 1) : 1);
@@ -183,15 +193,26 @@ export class Player {
     if (time < this.lastAttack + this.effectiveCd(basic.cd)) return;
     this.lastAttack = time;
     this.energy = Math.min(CFG.player.energyMax, this.energy + 5);
+    this.playMoveVisual(basic, w);
     this.onAttack?.(basic, this.x, this.y, this.facing, this.dmgMultiplier());
   }
 
-  private tryHeavy(time: number, w: number, heldTime: number) {
+  private tryHeavy(time: number, w: number, chargeMult: number) {
     const heavy = getHeavy(w as 0);
     this.lastHeavy = time;
-    const ratio = Math.min(1, (heldTime - 380) / 900); // 380ms起，1280ms蓄满
-    const chargeMult = w === 0 ? 1 + ratio : 1 + ratio * 0.5;
+    this.playMoveVisual(heavy, w);
     this.onAttack?.(heavy, this.x, this.y, this.facing, this.dmgMultiplier() * chargeMult);
+  }
+
+  /** 招式动作：枪与剑气突刺用前后位移，其余用扇形挥砍 */
+  private playMoveVisual(move: MoveDef, w: number) {
+    if (move.shape === 'line' && w !== 2) {
+      this.weapon.playThrust(this.facing, Math.min(10, move.range * 0.18), 0.15);
+    } else if (move.shape === 'multi') {
+      this.weapon.playThrust(this.facing, 8, 0.15);
+    } else {
+      this.weapon.playSwing(move.arc ?? 1.15, 0.16);
+    }
   }
 
   private tryCastQ(time: number, w: number) {
