@@ -6,3 +6,10 @@ dist/
 Thumbs.db
 .wbapp_*.genie
 .workbuddy/
+
+# 本地调试截图，不入库
+screenshots/
+
+# 外部素材原包，不入库（游戏实际使用的资源在 public/art 下）
+素材/
+素材.zip
