@@ -241,7 +241,7 @@ export class OverlayUI extends Phaser.Scene {
 
   private drawWeaponPreview(x: number, y: number) {
     const inv = weaponState.inv;
-    const rowH = 56, gap = 4, rowW = 194;
+    const rowH = 64, gap = 4, rowW = 194;
     const rowY = (i: number) => y + i * (rowH + gap);
     const isTarget = (slot: PartSlot) =>
       this.pick?.kind === 'partBag' && inv.parts[this.pick.index]?.slot === slot;
@@ -273,17 +273,17 @@ export class OverlayUI extends Phaser.Scene {
       this.track(pixelText(this, x + 32, ry + 28, `${STAT_NAMES[slot]}+${part.statValue}${slot >= 2 ? '%' : ''}`, 16, hex(P.textMuted)));
 
       for (let k = 0; k < 4; k++) {
-        const gx = x + rowW - 22, gy = ry + 4 + k * 12;
+        const gx = x + rowW - 25, gy = ry + 4 + k * 14;
         const unlocked = k < part.socketCount;
         const gem = part.gems[k];
-        const gemTarget = this.pick?.kind === 'gemBag' && unlocked;
+        const gemTarget = this.pick?.kind === 'gemBag' && unlocked && gem == null;
         const sg = this.track(this.add.graphics());
         sg.fillStyle(gemTarget ? P.slotSelected : (gem != null ? GEM_COLORS[gem] : P.slotEmpty), 1);
-        sg.fillRoundedRect(gx, gy, 11, 11, 2);
+        sg.fillRoundedRect(gx, gy, 14, 14, 2);
         sg.lineStyle(gemTarget ? 2 : 1, gemTarget ? P.accent : (unlocked ? P.borderLit : P.borderDim), 1);
-        sg.strokeRoundedRect(gx, gy, 11, 11, 2);
+        sg.strokeRoundedRect(gx, gy, 14, 14, 2);
         if (!unlocked) this.drawLock(gx, gy);
-        const zone = this.track(this.add.zone(gx + 5.5, gy + 5.5, 12, 12).setInteractive({ useHandCursor: true }));
+        const zone = this.track(this.add.zone(gx + 7, gy + 7, 15, 15).setInteractive({ useHandCursor: true }));
       zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
         p.event.stopPropagation();
         if (p.rightButtonDown()) this.rightClick(() => {});
@@ -309,10 +309,10 @@ export class OverlayUI extends Phaser.Scene {
   private drawLock(gx: number, gy: number) {
     const lock = this.track(this.add.graphics());
     lock.fillStyle(P.textDim, 1);
-    lock.fillRect(gx + 3, gy + 2, 5, 1);
-    lock.fillRect(gx + 3, gy + 3, 1, 3);
-    lock.fillRect(gx + 7, gy + 3, 1, 3);
-    lock.fillRect(gx + 2, gy + 6, 7, 5);
+    lock.fillRect(gx + 3, gy + 2, 8, 1);
+    lock.fillRect(gx + 3, gy + 3, 1, 4);
+    lock.fillRect(gx + 10, gy + 3, 1, 4);
+    lock.fillRect(gx + 2, gy + 7, 10, 6);
   }
 
   private drawStatsSidebar(x: number, y: number, s: WeaponStats) {
