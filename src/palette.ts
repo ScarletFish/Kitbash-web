@@ -22,6 +22,7 @@ export interface Palette {
 }
 
 // ① 熔火余烬：炭棕黑 + 琥珀橙（默认，最贴合地牢/血战/金币主题）
+// fog 取冷灰蓝而非纯蓝：B-R 差过大会把暖棕地板整体刷成蓝灰，只剩中心一小块暖色
 const ember: Palette = {
   name: 'ember',
   bg: 0x14100e, floor: 0x2b231c, floorAlt: 0x342a21, wall: 0x56432f, wallTop: 0x6b5439, grout: 0x1b1410,
@@ -31,7 +32,7 @@ const ember: Palette = {
   panel: 0x1b1410, panelAlt: 0x261d16, slotEmpty: 0x1f1712, slotFilled: 0x33261a, slotSelected: 0x5c401c,
   border: 0x4a3a29, borderLit: 0x6e5738, borderDim: 0x33271c,
   armor: 0x9c3b2e, armorDark: 0x6b281f, portal: 0xffb300, portalBright: 0xffd970, dust: 0x6b4f2e,
-  fog: 0x0c1e3c, glow: 0xc9dcff, enemyGlow: 0x7fa8e8,
+  fog: 0x101c30, glow: 0xc9dcff, enemyGlow: 0x7fa8e8,
 };
 
 // ② 苔痕青铜：墨绿 + 青铜金

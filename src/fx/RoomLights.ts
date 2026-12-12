@@ -9,8 +9,8 @@ const P = CFG.palette;
 const FOG = { centerAlpha: 0.05, edgeAlpha: 0.66, radius: 0.58 };
 const PLAYER = { radius: 64, intensity: 0.15 };
 const PORTAL = { radius: 84, intensity: 0.32 };
-const ENEMY = { radius: 34, intensity: 0.12 };
-const ENEMY_BOSS = { radius: 74, intensity: 0.3 };
+const ENEMY = { radius: 28, intensity: 0.06 };
+const ENEMY_BOSS = { radius: 62, intensity: 0.18 };
 
 const rgb = (n: number) => [(n >> 16) & 0xff, (n >> 8) & 0xff, n & 0xff] as const;
 
@@ -40,9 +40,9 @@ export function installFog(scene: Phaser.Scene) {
 
     // 顶部漏光：从上沿往下淡出的冷白，给整场一个光源方向
     const top = ctx.createLinearGradient(0, 0, 0, h * 0.42);
-    top.addColorStop(0, 'rgba(160,196,255,0.16)');
-    top.addColorStop(0.55, 'rgba(160,196,255,0.06)');
-    top.addColorStop(1, 'rgba(160,196,255,0)');
+    top.addColorStop(0, 'rgba(176,190,212,0.13)');
+    top.addColorStop(0.55, 'rgba(176,190,212,0.05)');
+    top.addColorStop(1, 'rgba(176,190,212,0)');
     ctx.fillStyle = top;
     ctx.fillRect(0, 0, w, h * 0.42);
 
