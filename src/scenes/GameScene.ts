@@ -12,6 +12,7 @@ import {
   fallEffect, ringEffect, burst, meleeArc, handPoint,
 } from '../fx/CombatFx';
 import { createHudView, type HudView } from '../ui/HudView';
+import { installFog, installDepthShading, addPlayerGlow, addPortalGlow, flash } from '../fx/RoomLights';
 
 const P = CFG.palette;
 
@@ -45,6 +46,7 @@ export class GameScene extends Phaser.Scene {
   private spawnTimer = 0;
   private portal?: Phaser.GameObjects.Image;
   private portalActive = false;
+  private playerLight?: Phaser.GameObjects.PointLight;
 
   private hud!: HudView;
 
@@ -66,6 +68,7 @@ export class GameScene extends Phaser.Scene {
     this.physics.world.setBounds(0, 0, CFG.room.w, CFG.room.h);
     this.cameras.main.setBackgroundColor(P.bg);
 
+    installFog(this);
     this.buildRoom();
     this.setupPlayer();
 
@@ -126,11 +129,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     this.scatterDecor(theme, wallRows, rows, cols);
-
-    [[70, 70], [w - 70, 70], [70, h - 70], [w - 70, h - 70]].forEach(([x, y]) => {
-      const glow = this.add.circle(x, y, 24, 0xffaa33, 0.05).setDepth(1);
-      this.tweens.add({ targets: glow, alpha: { from: 0.1, to: 0.02 }, duration: 900, yoyo: true, repeat: -1 });
-    });
+    installDepthShading(this);
   }
 
   private placeWall(col: number, row: number, px: number, py: number, wt: number, rows: number, cols: number) {
@@ -197,6 +196,7 @@ export class GameScene extends Phaser.Scene {
 
   private setupPlayer() {
     this.player = new Player(this, CFG.room.w / 2, CFG.room.h - 70, this.layer);
+    this.playerLight = addPlayerGlow(this, this.player.x, this.player.y);
     this.player.onAttack = (move, x, y, a, dmgMult, heavy) => this.executeMove(move, x, y, a, dmgMult, heavy);
     this.player.onSkillQ = (def) => {
       this.hud.showToast(`${def.name}！`, def.color);
@@ -367,6 +367,7 @@ export class GameScene extends Phaser.Scene {
 
   private onEnemyDeath(e: Enemy) {
     this.kills++;
+    flash(this, e.x, e.y, e.isBoss ? P.hp : P.glow, e.isBoss ? 110 : 54, e.isBoss ? 1.1 : 0.6);
     burst(this, e.x, e.y, e.isBoss ? 0xff5252 : 0xffffff, e.isBoss ? 18 : 8);
     const rng = Math.random;
     if (e.isBoss || rng() < 0.35) this.spawnDrop(e.x, e.y, 'coin');
@@ -411,6 +412,10 @@ export class GameScene extends Phaser.Scene {
   update(time: number, delta: number) {
     if (!this.player) return;
     this.player.update(time, delta);
+    if (this.playerLight) {
+      this.playerLight.x = this.player.x;
+      this.playerLight.y = this.player.y;
+    }
 
     // 敌人生成
     if (this.enemiesToSpawn > 0 && time > this.spawnTimer) {
@@ -481,6 +486,7 @@ export class GameScene extends Phaser.Scene {
       this.portalActive = true;
       this.portal = this.add.image(CFG.room.w / 2, CFG.room.h - CFG.room.wall - 26, 'portal').setDepth(6).setInteractive({ useHandCursor: true });
       this.tweens.add({ targets: this.portal, alpha: 0.55, yoyo: true, repeat: -1, duration: 600 });
+      addPortalGlow(this, this.portal.x, this.portal.y);
       this.hud.showToast('传送门已开启 — 进入下一层', P.accent);
     }
     if (this.portalActive && this.portal &&

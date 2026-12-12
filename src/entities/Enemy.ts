@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { CFG, EnemyKind, type MinionSpec } from '../config';
+import { addEnemyGlow } from '../fx/RoomLights';
 
 // 敌人：三种小怪 + Boss，各有特征化前摇提示
 export class Enemy {
@@ -16,6 +17,7 @@ export class Enemy {
   private winding = false;
   private telegraph?: Phaser.GameObjects.Graphics;
   private hpBar?: Phaser.GameObjects.Graphics;
+  private glow?: Phaser.GameObjects.PointLight;
   private stunnedUntil = 0;
   private ringCount = 0;
 
@@ -51,6 +53,7 @@ export class Enemy {
     this.nextAtk = scene.time.now + 600 + Math.random() * 800;
     this.telegraph = scene.add.graphics().setDepth(14);
     this.hpBar = scene.add.graphics().setDepth(16);
+    this.glow = addEnemyGlow(scene, x, y, kind === 'boss');
     this.drawHpBar();
   }
 
@@ -74,6 +77,7 @@ export class Enemy {
     if (this.isDead) return;
     this.telegraph!.clear();
     this.drawHpBar();
+    if (this.glow) { this.glow.x = this.x; this.glow.y = this.y; }
 
     if (time < this.stunnedUntil) {
       this.body.setVelocity(0, 0);
@@ -150,8 +154,13 @@ export class Enemy {
       g.fillPath();
       g.strokePath();
     } else if (this.kind === 'archer') {
-      // 红线瞄准
-      g.lineBetween(this.x, this.y, this.x + Math.cos(angle) * 300, this.y + Math.sin(angle) * 300);
+      // 断续暗红瞄准线：够看懂，又不至于在冷光场里横穿整个屏幕
+      const dx = Math.cos(angle);
+      const dy = Math.sin(angle);
+      g.lineStyle(1, 0xc25a5a, 0.42);
+      for (let d = 12; d < 260; d += 15) {
+        g.lineBetween(this.x + dx * d, this.y + dy * d, this.x + dx * (d + 8), this.y + dy * (d + 8));
+      }
     } else if (this.kind === 'bomber') {
       // 同心圆爆炸预警
       g.strokeCircle(this.x, this.y, 46);
@@ -222,6 +231,7 @@ export class Enemy {
   destroy() {
     this.telegraph?.destroy();
     this.hpBar?.destroy();
+    this.glow?.destroy();
     this.sprite.destroy();
   }
 }

@@ -17,6 +17,8 @@ export interface Palette {
   border: number; borderLit: number; borderDim: number;
   // 美术
   armor: number; armorDark: number; portal: number; portalBright: number; dust: number;
+  // 光照（fog 为整场冷雾色，叠在场景上压暗并偏冷；glow 为角色/技能的加色光斑；enemyGlow 为敌人微光）
+  fog: number; glow: number; enemyGlow: number;
 }
 
 // ① 熔火余烬：炭棕黑 + 琥珀橙（默认，最贴合地牢/血战/金币主题）
@@ -29,6 +31,7 @@ const ember: Palette = {
   panel: 0x1b1410, panelAlt: 0x261d16, slotEmpty: 0x1f1712, slotFilled: 0x33261a, slotSelected: 0x5c401c,
   border: 0x4a3a29, borderLit: 0x6e5738, borderDim: 0x33271c,
   armor: 0x9c3b2e, armorDark: 0x6b281f, portal: 0xffb300, portalBright: 0xffd970, dust: 0x6b4f2e,
+  fog: 0x0c1e3c, glow: 0xc9dcff, enemyGlow: 0x7fa8e8,
 };
 
 // ② 苔痕青铜：墨绿 + 青铜金
@@ -41,6 +44,7 @@ const moss: Palette = {
   panel: 0x121a14, panelAlt: 0x1b261c, slotEmpty: 0x141e16, slotFilled: 0x243122, slotSelected: 0x3b4a24,
   border: 0x3d4f38, borderLit: 0x5f744a, borderDim: 0x253020,
   armor: 0x5b6b3a, armorDark: 0x3c4a26, portal: 0xc9a227, portalBright: 0xe8d27a, dust: 0x3d4f38,
+  fog: 0x081a18, glow: 0xc8e8d8, enemyGlow: 0x86c8a0,
 };
 
 // ③ 灰烬赤潮：中性深灰 + 血红
@@ -53,6 +57,7 @@ const ash: Palette = {
   panel: 0x181818, panelAlt: 0x222222, slotEmpty: 0x1c1c1c, slotFilled: 0x2e2e2e, slotSelected: 0x5c2828,
   border: 0x4a4a4a, borderLit: 0x6a6a6a, borderDim: 0x333333,
   armor: 0x6a3030, armorDark: 0x4a2020, portal: 0xe03a3a, portalBright: 0xff7a7a, dust: 0x4a4a4a,
+  fog: 0x0e0e16, glow: 0xd8d8e8, enemyGlow: 0xc88a8a,
 };
 
 export const PALETTES = { ember, moss, ash } as const;

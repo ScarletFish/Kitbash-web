@@ -128,7 +128,8 @@ export function burst(scene: Phaser.Scene, x: number, y: number, color: number, 
   for (let i = 0; i < count; i++) {
     const a = Math.random() * Math.PI * 2;
     const s = 30 + Math.random() * 70;
-    const p = scene.add.image(x, y, 'px').setTint(color).setScale(1 + Math.random() * 2).setDepth(22);
+    const p = scene.add.image(x, y, 'px').setTint(color).setScale(1 + Math.random() * 2).setDepth(22)
+      .setBlendMode(Phaser.BlendModes.ADD);
     scene.tweens.add({
       targets: p, x: x + Math.cos(a) * s * 0.4, y: y + Math.sin(a) * s * 0.4,
       alpha: 0, scale: 0, duration: 280 + Math.random() * 220, onComplete: () => p.destroy(),
