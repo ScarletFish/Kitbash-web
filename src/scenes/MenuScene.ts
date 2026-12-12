@@ -55,8 +55,6 @@ export class MenuScene extends Phaser.Scene {
       this.time.delayedCall(210, () => this.scene.start('help'));
     });
 
-    pixelText(this, CFG.view.w / 2, CFG.view.h - 24, 'Phaser 4 · 纯代码程序化像素美术', 16, hex(P.textDim)).setOrigin(0.5);
-
     this.cameras.main.fadeIn(300, 0, 0, 0);
   }
 

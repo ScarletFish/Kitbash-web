@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { CFG } from '../config';
 import { weaponState } from '../weapon/state';
-import { getBasic, getHeavy, getQ, getE, type MoveDef, type BuffDef } from '../weapon/skills';
+import { getBasic, getHeavy, getQ, getE, techMaxForLayer, type MoveDef, type BuffDef } from '../weapon/skills';
 import { WeaponView } from '../weapon/weaponView';
 
 // 玩家：加速度移动 + 鼠标朝向 + 三武器招式（普攻/蓄力重击/Q/E）+ 翻滚无敌帧
@@ -13,19 +13,22 @@ export class Player {
 
   hp: number = CFG.player.hpMax;
   maxHp: number = CFG.player.hpMax;
-  energy: number = CFG.player.energyMax; // 技力
+  energy: number; // 技力
+  maxEnergy: number;
   gold = 0;
 
+  private layer: number;
+  private dodgeCharges = 2;
+  private dodgeRechargeAt = 0;
   private lastAttack = 0;
   private lastHeavy = 0;
   private lastQ = 0;
   private lastE = 0;
-  private lastDodge = 0;
-  private lastHit = 0;
   private dodgeUntil = 0;
   private invulnUntil = 0;
   private attackHeld = false;    // 左键/空格按住状态
   private chargeSince = 0;       // 按下时刻（蓄力计时起点）
+  private swingIndex = 0;        // 单击方向左右交替
   isCharging = false;
   chargeRatio = 0;
   facing = 0;
@@ -34,15 +37,18 @@ export class Player {
   private dodgeDir = new Phaser.Math.Vector2(0, 0);
 
   // 招式执行回调（由 GameScene 实现命中判定与特效）
-  onAttack?: (move: MoveDef, x: number, y: number, angle: number, dmgMult: number) => void;
+  onAttack?: (move: MoveDef, x: number, y: number, angle: number, dmgMult: number, heavy: boolean) => void;
   onSkillQ?: (def: BuffDef, x: number, y: number) => void;
   onSkillE?: (def: MoveDef, x: number, y: number, angle: number, targetX: number, targetY: number, dmgMult: number) => void;
   onDodge?: () => void;
   onDeath?: () => void;
   onChargeChange?: (charging: boolean, ratio: number) => void;
 
-  constructor(scene: Phaser.Scene, x: number, y: number) {
+  constructor(scene: Phaser.Scene, x: number, y: number, layer = 1) {
     this.scene = scene;
+    this.layer = layer;
+    this.maxEnergy = techMaxForLayer(layer);
+    this.energy = this.maxEnergy;
     this.sprite = scene.physics.add.sprite(x, y, 'hero').setDepth(20);
     this.body = this.sprite.body as Phaser.Physics.Arcade.Body;
     this.body.setCollideWorldBounds(true);
@@ -122,13 +128,14 @@ export class Player {
       this.body.setVelocity(vx, vy);
     }
 
-    // 触发翻滚
-    if (Phaser.Input.Keyboard.JustDown(k.SHIFT) && time > this.lastDodge + CFG.player.dodgeCd && dir.lengthSq() > 0) {
-      this.lastDodge = time;
+    // 翻滚：原项目两次充能，用尽后 1 秒回满；不消耗技力
+    if (this.dodgeCharges === 0 && time >= this.dodgeRechargeAt) this.dodgeCharges = 2;
+    if (Phaser.Input.Keyboard.JustDown(k.SHIFT) && this.dodgeCharges > 0 && dir.lengthSq() > 0) {
+      this.dodgeCharges--;
+      if (this.dodgeCharges === 0) this.dodgeRechargeAt = time + 1000;
       this.dodgeUntil = time + CFG.player.dodgeTime;
       this.invulnUntil = Math.max(this.invulnUntil, time + CFG.player.dodgeInvuln);
       this.dodgeDir.copy(dir);
-      this.energy = Math.max(0, this.energy - 18);
       this.onDodge?.();
     }
 
@@ -140,28 +147,22 @@ export class Player {
     // E 技能
     if (Phaser.Input.Keyboard.JustDown(k.E)) this.tryCastE(time, w, world);
 
-    // 左键 / 空格：按下普攻；按住 >200ms 进入蓄力态（停止普攻连发）；松手释放重击
+    // 左键 / 空格：单击一次出一段普攻；按住 ≥200ms 转蓄力，松手释放重击
     // 蓄满时长按武器：剑/枪 2s、斧 1.5s；倍率剑 1.5→2.5、枪/斧 1.5→2.0
     const held = ptr.leftButtonDown() || k.SPACE.isDown;
+    const chargeMs = w === 2 ? 1500 : 2000;
     if (held && !this.attackHeld) {
       this.attackHeld = true;
       this.chargeSince = time;
       this.tryBasic(time, w);
     } else if (held && this.attackHeld) {
       const heldTime = time - this.chargeSince;
-      const chargeMs = w === 2 ? 1500 : 2000;
       if (heldTime >= 200) {
-        // 蓄力态：停止普攻连发，更新蓄力进度
         this.chargeRatio = Math.min(1, heldTime / chargeMs);
         this.isCharging = true;
         this.onChargeChange?.(true, this.chargeRatio);
-      } else {
-        // 短按窗口：按冷却普攻连发
-        const basic = getBasic(w);
-        if (time > this.lastAttack + this.effectiveCd(basic.cd)) this.tryBasic(time, w);
       }
     } else if (!held && this.attackHeld) {
-      // 松手：蓄力态则释放重击，否则只有按下时的普攻
       this.attackHeld = false;
       if (this.isCharging) {
         this.isCharging = false;
@@ -174,44 +175,58 @@ export class Player {
     }
 
     // 四段武器跟随鼠标（末部件为轴心），动作由招式触发
-    const reach = this.isDodging ? 12 : 16;
+    const reach = this.isDodging ? 6 : 8;
     this.weapon.setAim(this.facing);
     this.weapon.setPosition(this.x + Math.cos(this.facing) * reach, this.y + Math.sin(this.facing) * reach);
     this.weapon.update(time, delta);
 
     // 受击闪烁
     this.sprite.setAlpha(this.isInvulnerable ? (Math.floor(time / 60) % 2 ? 0.4 : 1) : 1);
-    this.energy = Math.min(CFG.player.energyMax, this.energy + dt * 4);
   }
 
-  private dmgMultiplier(): number {
-    return this.scene.time.now < weaponState.damageBuffUntil ? 1.5 : 1;
+  /** 原项目命中回技力：普攻每目标 +1，重击 +2，击杀 +5 */
+  gainTech(amount: number) {
+    this.energy = Math.min(this.maxEnergy, this.energy + amount);
   }
 
   private tryBasic(time: number, w: number) {
     const basic = getBasic(w as 0);
     if (time < this.lastAttack + this.effectiveCd(basic.cd)) return;
     this.lastAttack = time;
-    this.energy = Math.min(CFG.player.energyMax, this.energy + 5);
-    this.playMoveVisual(basic, w);
-    this.onAttack?.(basic, this.x, this.y, this.facing, this.dmgMultiplier());
+    this.playMoveVisual(basic, w, this.swingIndex++);
+    this.onAttack?.(basic, this.x, this.y, this.facing, this.dmgMultiplier(), false);
+  }
+
+  private dmgMultiplier(): number {
+    return this.scene.time.now < weaponState.damageBuffUntil ? 1.5 : 1;
   }
 
   private tryHeavy(time: number, w: number, chargeMult: number) {
     const heavy = getHeavy(w as 0);
     this.lastHeavy = time;
     this.playMoveVisual(heavy, w);
-    this.onAttack?.(heavy, this.x, this.y, this.facing, this.dmgMultiplier() * chargeMult);
+    this.onAttack?.(heavy, this.x, this.y, this.facing, this.dmgMultiplier() * chargeMult, true);
   }
 
   /** 招式动作：枪与剑气突刺用前后位移，其余用扇形挥砍 */
-  private playMoveVisual(move: MoveDef, w: number) {
-    if (move.shape === 'line' && w !== 2) {
+  private playMoveVisual(move: MoveDef, w: number, swingIndex = 0) {
+    if (w === 1 && move.name === '突刺') {
+      // 原项目枪普攻用突刺动作，判定为 90° 扇形
+      this.weapon.playThrust(this.facing, 10, 0.15);
+    } else if (move.shape === 'line' && w !== 2) {
       this.weapon.playThrust(this.facing, Math.min(10, move.range * 0.18), 0.15);
+    } else if (move.shape === 'multi' && move.fx === 'thrust') {
+      // 枪蓄力：四段突刺沿武器方向散射并逐段延伸
+      const hits = move.hits ?? 4;
+      for (let i = 0; i < hits; i++) {
+        const a = this.facing + Phaser.Math.FloatBetween(-0.4, 0.4);
+        this.scene.time.delayedCall(i * 85, () => this.weapon.playThrust(a, 12 + i * 4, 0.09));
+      }
     } else if (move.shape === 'multi') {
       this.weapon.playThrust(this.facing, 8, 0.15);
     } else {
-      this.weapon.playSwing(move.arc ?? 1.15, 0.16);
+      const arc = move.arc ?? 1.15;
+      this.weapon.playSwing(swingIndex % 2 === 0 ? arc : -arc, 0.16);
     }
   }
 
@@ -229,10 +244,11 @@ export class Player {
 
   private tryCastE(time: number, w: number, world: Phaser.Math.Vector2) {
     const e = getE(w as 0);
-    // 金身技：无技力时也检查（剑/斧需要扣技力）
-    if (this.energy < e.techCost || time < this.lastE + e.cd) return;
+    // 原项目：剑在战意增伤期间 E 消耗降为 5
+    const cost = w === 0 && time < weaponState.damageBuffUntil ? 5 : e.techCost;
+    if (this.energy < cost || time < this.lastE + e.cd) return;
     this.lastE = time;
-    this.energy -= e.techCost;
+    this.energy -= cost;
     if (w === 1) {
       // 金身无敌
       weaponState.holyStanceUntil = time + 5000;

@@ -10,11 +10,9 @@ export const CFG = {
     accel: 900,          // 加速度
     decel: 1200,         // 减速度
     hpMax: 20,
-    energyMax: 100,
     dodgeSpeed: 300,
     dodgeTime: 260,      // 翻滚时长 ms
     dodgeInvuln: 300,    // 无敌帧 ms
-    dodgeCd: 900,        // 冷却 ms
     attackCd: 320,
     attackRange: 46,
     attackArc: 1.15,     // 扇形弧度

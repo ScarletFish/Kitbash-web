@@ -20,6 +20,7 @@ export class Enemy {
   private ringCount = 0;
 
   onShoot?: (x: number, y: number, angle: number, speed: number, dmg: number, kind: string) => void;
+  onBomb?: (x: number, y: number, dmg: number) => void;
   onDeath?: (e: Enemy) => void;
   onSlamHit?: (x: number, y: number, radius: number, dmg: number) => void;
 
@@ -85,7 +86,7 @@ export class Enemy {
       this.drawTelegraph(angle);
       if (time >= this.windupUntil) {
         this.winding = false;
-        this.executeAttack(angle, time);
+        this.executeAttack(angle, time, playerX, playerY);
       }
       return;
     }
@@ -144,7 +145,7 @@ export class Enemy {
     }
   }
 
-  private executeAttack(angle: number, time: number) {
+  private executeAttack(angle: number, time: number, playerX: number, playerY: number) {
     if (this.isBoss) {
       // Boss 交替：砸地 / 环形弹幕
       this.ringCount++;
@@ -166,9 +167,12 @@ export class Enemy {
 
     const spec = CFG.enemies[this.kind as EnemyKind];
     if (this.kind === 'archer') {
-      this.onShoot?.(this.x, this.y, angle, 200, this.damage, 'arrow');
+      // 原项目 ArrowProjectile：前摇结束瞬间锁定玩家方向，速度 9 单位/秒
+      const aim = Phaser.Math.Angle.Between(this.x, this.y, playerX, playerY);
+      this.onShoot?.(this.x, this.y, aim, 190, this.damage, 'arrow');
     } else if (this.kind === 'bomber') {
-      this.onShoot?.(this.x, this.y, angle, 95, this.damage, 'bomb');
+      // 原项目 BombWarning：在玩家位置投放预警圈，2 秒后爆炸
+      this.onBomb?.(playerX, playerY, this.damage);
     } else {
       // 近战：扇形命中由 GameScene 的近战判定统一处理，这里发信号
       this.onShoot?.(this.x, this.y, angle, 0, this.damage, 'melee_swing');

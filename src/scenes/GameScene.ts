@@ -116,8 +116,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private setupPlayer() {
-    this.player = new Player(this, CFG.room.w / 2, CFG.room.h - 70);
-    this.player.onAttack = (move, x, y, a, dmgMult) => this.executeMove(move, x, y, a, dmgMult);
+    this.player = new Player(this, CFG.room.w / 2, CFG.room.h - 70, this.layer);
+    this.player.onAttack = (move, x, y, a, dmgMult, heavy) => this.executeMove(move, x, y, a, dmgMult, heavy);
     this.player.onSkillQ = (def) => {
       this.showToast(`${def.name}！`, def.color);
       this.ringEffect(this.player.x, this.player.y, def.color, 90);
@@ -130,7 +130,7 @@ export class GameScene extends Phaser.Scene {
         // 圣剑：落在鼠标处；三向地裂：以玩家为中心
         const cx = def.name === '圣剑' ? tx : x;
         const cy = def.name === '圣剑' ? ty : y;
-        this.executeMove(def, cx, cy, a, dmgMult);
+        this.executeMove(def, cx, cy, a, dmgMult, true);
       }
     };
     this.player.onChargeChange = (charging, ratio) => this.updateChargeTip(charging, ratio);
@@ -160,6 +160,8 @@ export class GameScene extends Phaser.Scene {
       this.hud.add(t);
       return t;
     };
+    this.hudTexts.tech = pixelText(this, 232, 54, '', 16, hex(P.energy)).setOrigin(0, 0);
+    this.hud.add(this.hudTexts.tech);
     this.hudTexts.layer = mk(232, 12);
     this.hudTexts.gold = mk(232, 34);
     this.hudTexts.wave = mk(CFG.view.w - 12, 12, 1);
@@ -171,7 +173,7 @@ export class GameScene extends Phaser.Scene {
   private drawHUD() {
     const s = weaponState.stats;
     const hp = this.player.hp / Math.max(1, this.player.maxHp);
-    const en = this.player.energy / CFG.player.energyMax;
+    const en = this.player.energy / this.player.maxEnergy;
     this.hpBar.clear();
     this.hpBar.fillStyle(0x000000, 0.85); this.hpBar.fillRect(16, 16, 198, 14);
     this.hpBar.fillStyle(P.hp, 1); this.hpBar.fillRect(16, 16, 198 * hp, 14);
@@ -180,6 +182,8 @@ export class GameScene extends Phaser.Scene {
     this.energyBar.clear();
     this.energyBar.fillStyle(0x000000, 0.85); this.energyBar.fillRect(16, 36, 198, 9);
     this.energyBar.fillStyle(P.energy, 1); this.energyBar.fillRect(16, 36, 198 * en, 9);
+    this.hudTexts.tech.setText(`技力 ${Math.floor(this.player.energy)}/${this.player.maxEnergy}`)
+      .setTint(Phaser.Display.Color.HexStringToColor(hex(P.energy)).color);
 
     const wname = ['骑士剑', '长枪', '巨斧'][weaponState.weaponType];
     this.hudTexts.layer.setText(`第 ${this.layer} 层 · ${wname}`).setTint(Phaser.Display.Color.HexStringToColor(hex(P.accent)).color);
@@ -194,7 +198,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   // ---------- 战斗：通用招式执行 ----------
-  private executeMove(move: MoveDef, x: number, y: number, angle: number, dmgMult: number) {
+  private executeMove(move: MoveDef, x: number, y: number, angle: number, dmgMult: number, heavy = false) {
     const attack = weaponState.stats.bonusAttack;
     const baseDamage = (5 + attack); // 基础5 + 面板攻击加成
     const damage = Math.max(1, Math.round(baseDamage * move.mult * dmgMult));
@@ -204,63 +208,196 @@ export class GameScene extends Phaser.Scene {
       if (e.isDead) return;
       e.takeDamage(damage);
       hit = true;
+      // 原项目 HitTargets：击杀 +5，否则普攻 +1 / 重击 +2
+      this.player.gainTech(e.isDead ? 5 : (heavy ? 2 : 1));
       const ls = weaponState.stats.bonusLifestealPercent;
       if (ls > 0) this.player.heal(Math.ceil(damage * ls / 100));
     };
 
     if (move.shape === 'sector') {
       const arc = move.arc ?? 1.15;
+      // 判定与特效同源：同以手持点为圆心、同一半径，避免“看得见打不到”
+      const fx = this.handPoint(x, y, angle);
+      const fxRange = move.range + (move.fx === 'slash' ? 16 : 0);
       for (const e of this.enemies) {
         if (e.isDead) continue;
-        const dist = Phaser.Math.Distance.Between(x, y, e.x, e.y);
-        if (dist > move.range + (e.isBoss ? 12 : 5)) continue;
-        const ea = Phaser.Math.Angle.Between(x, y, e.x, e.y);
+        const dist = Phaser.Math.Distance.Between(fx.x, fx.y, e.x, e.y);
+        if (dist > fxRange + (e.isBoss ? 12 : 5)) continue;
+        const ea = Phaser.Math.Angle.Between(fx.x, fx.y, e.x, e.y);
         if (Math.abs(Phaser.Math.Angle.Wrap(ea - angle)) < arc / 2) damageEnemy(e);
       }
-      this.sectorEffect(x, y, angle, move.range, arc, move.color);
+      if (move.fx === 'spin') this.spinEffect(fx.x, fx.y, fxRange, move.color);
+      else if (move.fx === 'thrust') this.thrustEffect(fx.x, fx.y, angle, fxRange, move.color);
+      else this.slashEffect(fx.x, fx.y, angle, fxRange, arc, move.color);
     } else if (move.shape === 'line') {
       const unit = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
+      const segs = move.segments ?? [{ len: move.range, width: move.width ?? 16 }];
       for (const e of this.enemies) {
         if (e.isDead) continue;
         const delta = new Phaser.Math.Vector2(e.x - x, e.y - y);
         const along = delta.dot(unit);
-        if (along < 0 || along > move.range + (e.isBoss ? 12 : 6)) continue;
         const perp = Math.abs(delta.x * unit.y - delta.y * unit.x);
-        if (perp <= (move.width ?? 16) / 2 + (e.isBoss ? 10 : 5)) damageEnemy(e);
+        let struck = false;
+        for (const seg of segs) {
+          if (along >= 0 && along <= seg.len + (e.isBoss ? 12 : 6)
+            && perp <= seg.width / 2 + (e.isBoss ? 10 : 5)) { struck = true; break; }
+        }
+        if (struck) damageEnemy(e);
       }
-      this.lineEffect(x, y, angle, move.range, move.width ?? 16, move.color);
+      if (move.fx === 'crack') {
+        for (const seg of segs) this.crackEffect(x, y, angle, seg.len, move.color);
+      } else this.beamEffect(x, y, angle, move.range, move.width ?? 16, move.color);
       // 斧的重击：破地额外裂痕（Q buff）
       if (move.name === '裂地砸' && this.time.now < weaponState.extraCrackUntil) {
-        this.lineEffect(x, y, angle, move.range + 30, 18, move.color);
+        this.crackEffect(x, y, angle, move.range + 30, move.color);
       }
     } else if (move.shape === 'circle') {
       for (const e of this.enemies) {
         if (e.isDead) continue;
         if (Phaser.Math.Distance.Between(x, y, e.x, e.y) <= move.range + (e.isBoss ? 12 : 5)) damageEnemy(e);
       }
-      this.ringEffect(x, y, move.color, move.range * 2);
+      if (move.fx === 'fall' && move.range > 0) this.fallEffect(x, y, move.color, move.range);
+      else this.ringEffect(x, y, move.color, move.range * 2);
     } else if (move.shape === 'multi') {
       const hits = move.hits ?? 3;
-      for (let i = 0; i < hits; i++) {
-        const a = angle + (i - (hits - 1) / 2) * (move.arc ?? 0.9);
-        for (const e of this.enemies) {
-          if (e.isDead) continue;
-          const dist = Phaser.Math.Distance.Between(x, y, e.x, e.y);
-          if (dist > move.range + (e.isBoss ? 12 : 5)) continue;
-          const ea = Phaser.Math.Angle.Between(x, y, e.x, e.y);
-          if (Math.abs(Phaser.Math.Angle.Wrap(ea - a)) < 0.45) damageEnemy(e);
+      if (move.fx === 'thrust') {
+        // 枪蓄力：多道枪形突刺沿武器方向散射，起点逐段向前延伸
+        const hp = this.handPoint(x, y, angle);
+        const ux = Math.cos(angle), uy = Math.sin(angle);
+        const step = 26;                 // 每段向前延伸距离
+        const segLen = move.range * 1.8; // 突刺长度（射程明显大于平A）
+        const spread = 0.4;              // 单侧最大偏角，整体仍朝武器方向
+        for (let i = 0; i < hits; i++) {
+          const a = angle + Phaser.Math.FloatBetween(-spread, spread);
+          const ax = Math.cos(a), ay = Math.sin(a);
+          const ox = hp.x + ux * (i * step), oy = hp.y + uy * (i * step);
+          for (const e of this.enemies) {
+            if (e.isDead) continue;
+            const dx = e.x - ox, dy = e.y - oy;
+            const along = dx * ax + dy * ay;
+            const perp = Math.abs(dx * ay - dy * ax);
+            if (along >= 0 && along <= segLen + (e.isBoss ? 12 : 6)
+              && perp <= 11 + (e.isBoss ? 10 : 5)) damageEnemy(e);
+          }
+          this.time.delayedCall(i * 85, () => this.thrustEffect(ox, oy, a, segLen, move.color));
         }
-        this.time.delayedCall(i * 90, () => this.lineEffect(x, y, a, move.range, 14, move.color));
+      } else {
+        // 斧 E：三向地裂，仍以角色为中心扇形散开
+        for (let i = 0; i < hits; i++) {
+          const a = angle + (i - (hits - 1) / 2) * (move.arc ?? 0.9);
+          for (const e of this.enemies) {
+            if (e.isDead) continue;
+            const dist = Phaser.Math.Distance.Between(x, y, e.x, e.y);
+            if (dist > move.range + (e.isBoss ? 12 : 5)) continue;
+            const ea = Phaser.Math.Angle.Between(x, y, e.x, e.y);
+            if (Math.abs(Phaser.Math.Angle.Wrap(ea - a)) < 0.45) damageEnemy(e);
+          }
+          this.time.delayedCall(i * 90, () => this.crackEffect(x, y, a, move.range, move.color));
+        }
       }
     }
     if (hit) this.burst(x, y, move.color, 3);
   }
 
-  private sectorEffect(x: number, y: number, angle: number, range: number, arc: number, color: number) {
+  /** 手持武器的视觉位置：与 Player 的 reach 保持一致 */
+  private handPoint(x: number, y: number, angle: number) {
+    return { x: x + Math.cos(angle) * 8, y: y + Math.sin(angle) * 8 };
+  }
+
+  /** 剑：填充扇形 + 外缘弧线 + 内侧斜切 */
+  private slashEffect(x: number, y: number, angle: number, range: number, arc: number, color: number) {
     const g = this.add.graphics().setDepth(19);
-    g.lineStyle(4, color, 0.95);
-    g.beginPath(); g.arc(x, y, range, angle - arc / 2, angle + arc / 2, false); g.strokePath();
+    g.slice(x, y, range, angle - arc / 2, angle + arc / 2, false);
+    g.fillStyle(color, 0.24); g.fillPath();
+    g.lineStyle(4, color, 0.95); g.strokePath();
+    g.lineStyle(2, 0xffffff, 0.7);
+    g.beginPath(); g.arc(x, y, range * 0.72, angle - arc / 2 * 0.8, angle + arc / 2 * 0.8, false); g.strokePath();
     this.tweens.add({ targets: g, alpha: 0, duration: 180, onComplete: () => g.destroy() });
+  }
+
+  /** 枪：窄长突刺锥，沿方向前后拉伸 */
+  private thrustEffect(x: number, y: number, angle: number, range: number, color: number) {
+    const g = this.add.graphics().setDepth(19);
+    const tx = x + Math.cos(angle) * range, ty = y + Math.sin(angle) * range;
+    const px = -Math.sin(angle) * 7, py = Math.cos(angle) * 7;
+    g.fillStyle(color, 0.6);
+    g.fillPoints([
+      new Phaser.Math.Vector2(x + px, y + py), new Phaser.Math.Vector2(tx, ty),
+      new Phaser.Math.Vector2(x - px, y - py),
+    ], true);
+    g.lineStyle(2, 0xffffff, 0.9); g.strokeLineShape(new Phaser.Geom.Line(x, y, tx, ty));
+    this.tweens.add({ targets: g, alpha: 0, duration: 170, onComplete: () => g.destroy() });
+  }
+
+  /** 斧：一段厚重斧刃弧绕角色横扫一圈（世界坐标逐帧重绘，无位移） */
+  private spinEffect(x: number, y: number, range: number, color: number) {
+    const g = this.add.graphics().setDepth(19);
+    const band = range * 0.42;
+    const mid = range - band / 2;
+    const sweep = { t: 0 };
+    this.tweens.add({
+      targets: sweep, t: 1, duration: 280,
+      onUpdate: () => {
+        g.clear();
+        const a = sweep.t * Math.PI * 2;
+        // 斧刃厚弧：跟随扫动角，拖一段残影
+        g.lineStyle(band, color, 0.42);
+        g.beginPath(); g.arc(x, y, mid, a - 1.1, a, false); g.strokePath();
+        g.lineStyle(4, color, 0.95);
+        g.beginPath(); g.arc(x, y, range, a - 1.1, a, false); g.strokePath();
+        g.lineStyle(2, 0xffffff, 0.8);
+        g.beginPath(); g.arc(x, y, range, a - 0.28, a, false); g.strokePath();
+      },
+      onComplete: () => g.destroy(),
+    });
+  }
+
+  /** 剑气：宽幅直线光束 + 双侧辉光 */
+  private beamEffect(x: number, y: number, angle: number, range: number, width: number, color: number) {
+    const g = this.add.graphics().setDepth(19);
+    const ex = x + Math.cos(angle) * range, ey = y + Math.sin(angle) * range;
+    const px = -Math.sin(angle) * width / 2, py = Math.cos(angle) * width / 2;
+    g.fillStyle(color, 0.55);
+    g.fillPoints([
+      new Phaser.Math.Vector2(x + px, y + py), new Phaser.Math.Vector2(ex + px, ey + py),
+      new Phaser.Math.Vector2(ex - px, ey - py), new Phaser.Math.Vector2(x - px, y - py),
+    ], true);
+    g.lineStyle(3, 0xffffff, 0.95); g.strokeLineShape(new Phaser.Geom.Line(x, y, ex, ey));
+    g.lineStyle(1, color, 0.8);
+    g.strokeLineShape(new Phaser.Geom.Line(x + px * 1.6, y + py * 1.6, ex + px * 1.6, ey + py * 1.6));
+    g.strokeLineShape(new Phaser.Geom.Line(x - px * 1.6, y - py * 1.6, ex - px * 1.6, ey - py * 1.6));
+    this.tweens.add({ targets: g, alpha: 0, duration: 240, onComplete: () => g.destroy() });
+  }
+
+  /** 地裂：锯齿折线，沿方向延伸 */
+  private crackEffect(x: number, y: number, angle: number, range: number, color: number) {
+    const g = this.add.graphics().setDepth(19);
+    const ux = Math.cos(angle), uy = Math.sin(angle);
+    const px = -uy, py = ux;
+    const pts: Phaser.Math.Vector2[] = [new Phaser.Math.Vector2(x, y)];
+    const steps = 7;
+    for (let i = 1; i <= steps; i++) {
+      const d = range * i / steps;
+      const off = (i % 2 ? 1 : -1) * (3 + Math.random() * 5);
+      pts.push(new Phaser.Math.Vector2(x + ux * d + px * off, y + uy * d + py * off));
+    }
+    g.lineStyle(3, color, 0.95); g.strokePoints(pts, false);
+    g.lineStyle(1, 0xffffff, 0.7); g.strokePoints(pts, false);
+    this.tweens.add({ targets: g, alpha: 0, duration: 300, onComplete: () => g.destroy() });
+  }
+
+  /** 圣剑：落点十字光柱 + 双环 */
+  private fallEffect(x: number, y: number, color: number, radius: number) {
+    const g = this.add.graphics().setDepth(19);
+    g.fillStyle(color, 0.3);
+    g.fillRect(x - 5, y - radius * 1.6, 10, radius * 2.2);
+    g.fillRect(x - radius * 0.8, y - 5, radius * 1.6, 10);
+    g.lineStyle(3, 0xffffff, 0.95);
+    g.lineBetween(x, y - radius * 1.6, x, y + radius * 0.6);
+    g.lineStyle(2, color, 0.9);
+    g.strokeCircle(x, y, radius);
+    g.strokeCircle(x, y, radius * 0.6);
+    this.tweens.add({ targets: g, alpha: 0, duration: 340, onComplete: () => g.destroy() });
   }
 
   private lineEffect(x: number, y: number, angle: number, range: number, width: number, color: number) {
@@ -278,8 +415,12 @@ export class GameScene extends Phaser.Scene {
 
   private ringEffect(x: number, y: number, color: number, diameter: number) {
     const g = this.add.graphics().setDepth(19);
-    g.lineStyle(3, color, 0.9); g.strokeCircle(x, y, diameter / 2);
-    this.tweens.add({ targets: g, alpha: 0, scale: 1.6, duration: 320, onComplete: () => g.destroy() });
+    const grow = { r: diameter / 2 };
+    this.tweens.add({
+      targets: grow, r: diameter * 0.8, duration: 320,
+      onUpdate: () => { g.clear(); g.lineStyle(3, color, 0.9); g.strokeCircle(x, y, grow.r); },
+      onComplete: () => g.destroy(),
+    });
   }
 
   private spawnProjectile(x: number, y: number, angle: number, speed: number, dmg: number, kind: string) {
@@ -294,10 +435,34 @@ export class GameScene extends Phaser.Scene {
       this.tweens.add({ targets: arc, alpha: 0, duration: 200, onComplete: () => arc.destroy() });
       return;
     }
-    const tex = kind === 'arrow' ? 'arrow' : kind === 'bomb' ? 'bomb' : 'px';
-    const sprite = this.add.image(x, y, tex).setDepth(18);
-    if (kind === 'orb') sprite.setScale(5).setTint(0xff5252);
-    this.projectiles.push({ sprite, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, dmg, kind, life: 2600 });
+    const sprite = this.add.image(x, y, 'arrow').setDepth(18);
+    // 原项目 ArrowProjectile：贴图朝向飞行方向，线性飞行
+    sprite.setRotation(angle);
+    if (kind === 'orb') sprite.setScale(1.4).setTint(0xff80c8);
+    this.projectiles.push({ sprite, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, dmg, kind, life: 3000 });
+  }
+
+  /** 原项目 BombWarning：落点预警圈，2 秒后爆炸，半径 34 */
+  private spawnBombWarning(x: number, y: number, dmg: number) {
+    const radius = 34;
+    const g = this.add.graphics().setDepth(7);
+    const ring = { r: 8 };
+    const tween = this.tweens.add({
+      targets: ring, r: radius, duration: 2000, ease: 'Linear',
+      onUpdate: () => {
+        g.clear();
+        g.lineStyle(2, 0xff5040, 0.9); g.strokeCircle(x, y, ring.r);
+        g.fillStyle(0xff3020, 0.16); g.fillCircle(x, y, ring.r);
+      },
+    });
+    this.time.delayedCall(2000, () => {
+      tween.stop(); g.destroy();
+      this.burst(x, y, 0xff8844, 10);
+      this.ringEffect(x, y, 0xffa040, radius * 2);
+      if (Phaser.Math.Distance.Between(x, y, this.player.x, this.player.y) <= radius) {
+        this.player.takeDamage(dmg);
+      }
+    });
   }
 
   private onEnemyDeath(e: Enemy) {
@@ -391,6 +556,7 @@ export class GameScene extends Phaser.Scene {
       const kind = isBossWave ? 'boss' : (['melee', 'archer', 'bomber'] as const)[Math.floor(Math.random() * 3)];
       const e = new Enemy(this, x, y, kind);
       e.onShoot = (ex, ey, a, s, d, k) => this.spawnProjectile(ex, ey, a, s, d, k);
+      e.onBomb = (bx, by, d) => this.spawnBombWarning(bx, by, d);
       e.onSlamHit = (ex, ey, r, d) => { if (Phaser.Math.Distance.Between(ex, ey, this.player.x, this.player.y) < r) this.player.takeDamage(d); };
       e.onDeath = (en) => this.onEnemyDeath(en);
       this.enemies.push(e);
@@ -406,17 +572,12 @@ export class GameScene extends Phaser.Scene {
       p.sprite.x += p.vx * delta / 1000;
       p.sprite.y += p.vy * delta / 1000;
       p.life -= delta;
-      if (p.kind === 'orb') p.sprite.rotation += delta * 0.01;
-      if (Phaser.Math.Distance.Between(p.sprite.x, p.sprite.y, this.player.x, this.player.y) < 12) {
+      if (Phaser.Math.Distance.Between(p.sprite.x, p.sprite.y, this.player.x, this.player.y) < 11) {
         this.player.takeDamage(p.dmg);
         this.burst(p.sprite.x, p.sprite.y, 0xff8888, 5);
         p.sprite.destroy(); this.projectiles.splice(i, 1); continue;
       }
       if (p.life <= 0 || p.sprite.x < 0 || p.sprite.x > CFG.room.w || p.sprite.y < 0 || p.sprite.y > CFG.room.h) {
-        if (p.kind === 'bomb') {
-          this.burst(p.sprite.x, p.sprite.y, 0xff8844, 10);
-          if (Phaser.Math.Distance.Between(p.sprite.x, p.sprite.y, this.player.x, this.player.y) < 44) this.player.takeDamage(p.dmg);
-        }
         p.sprite.destroy(); this.projectiles.splice(i, 1);
       }
     }
