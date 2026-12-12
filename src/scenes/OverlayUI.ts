@@ -23,15 +23,19 @@ type Pick =
   | null;
 
 const H_SHOP = 268;
-const BAG_CELL = 30;
+const BAG_CELL = 32;
 const BAG_GAP = 2;
-const BAG_COLS = 5;
+const BAG_COLS = 7;
 const INV_W = 600, INV_H = 340;           // 背包面板尺寸
-const PART_ROWS = 4, GEM_ROWS = 3;        // 部件每页 4 行、宝石每页 3 行
-const PART_PAGE = BAG_COLS * PART_ROWS;   // 20 格
-const GEM_PAGE = BAG_COLS * GEM_ROWS;     // 15 格
+const PART_ROWS = 3, GEM_ROWS = 3;        // 部件每页 3 行、宝石每页 3 行
+const PART_PAGE = BAG_COLS * PART_ROWS;   // 21 格
+const GEM_PAGE = BAG_COLS * GEM_ROWS;     // 21 格
 const PART_PAGES = Math.ceil(PART_BAG_SIZE / PART_PAGE);
 const GEM_PAGES = Math.ceil(GEM_BAG_SIZE / GEM_PAGE);
+const CONTENT_TOP = -INV_H / 2 + 42;
+const PART_GRID_Y = CONTENT_TOP + 20;
+const GEM_LABEL_Y = PART_GRID_Y + PART_ROWS * (BAG_CELL + BAG_GAP) + 14;
+const GEM_GRID_Y = GEM_LABEL_Y + 20;
 const STAT_NAMES = ['生命', '攻击', '防御', '攻速'] as const;
 const GEM_EFFECTS = ['攻击 +3', '防御 +10%', '生命 +10', '攻速 +15%', '吸血 +10%', '炼金 +5', '混搭加成', '纯色加成'] as const;
 const GEM_COLORS: Record<number, number> = {
@@ -110,10 +114,9 @@ export class OverlayUI extends Phaser.Scene {
         const lx = pointer.x - CFG.view.w / 2;
         const ly = pointer.y - CFG.view.h / 2;
         const dir = dy > 0 ? 1 : -1;
-        // 部件区：leftX 起 5 列宽，顶部 4 行；宝石区在下方
         const leftX = -INV_W / 2 + 16;
-        const partTop = -INV_H / 2 + 42 + 20;
-        const gemTop = -INV_H / 2 + 42 + 152 + 20;
+        const partTop = PART_GRID_Y;
+        const gemTop = GEM_GRID_Y;
         const inCols = lx >= leftX && lx < leftX + BAG_COLS * (BAG_CELL + BAG_GAP);
         const changed = (page: number, pages: number) => Phaser.Math.Clamp(page + dir, 0, pages - 1);
         if (inCols && ly >= partTop && ly < partTop + PART_ROWS * (BAG_CELL + BAG_GAP)) {
@@ -221,12 +224,12 @@ export class OverlayUI extends Phaser.Scene {
 
     const leftX = -W / 2 + 16;
     const rightX = leftX + 262;
-    const contentTop = -H / 2 + 42;
+    const contentTop = CONTENT_TOP;
 
     this.track(pixelText(this, leftX, contentTop, `部件包 ${this.partPage + 1}/${PART_PAGES}`, 16, hex(P.textMuted)));
-    this.drawPartBag(leftX, contentTop + 20, inv.parts);
-    this.track(pixelText(this, leftX, contentTop + 152, `宝石包 ${this.gemPage + 1}/${GEM_PAGES}`, 16, hex(P.textMuted)));
-    this.drawGemBag(leftX, contentTop + 172, inv.gems);
+    this.drawPartBag(leftX, PART_GRID_Y, inv.parts);
+    this.track(pixelText(this, leftX, GEM_LABEL_Y, `宝石包 ${this.gemPage + 1}/${GEM_PAGES}`, 16, hex(P.textMuted)));
+    this.drawGemBag(leftX, GEM_GRID_Y, inv.gems);
 
     this.track(pixelText(this, rightX, contentTop, '武器预览', 16, hex(P.textMuted)));
     this.drawWeaponPreview(rightX, contentTop + 20);
@@ -241,7 +244,7 @@ export class OverlayUI extends Phaser.Scene {
 
   private drawWeaponPreview(x: number, y: number) {
     const inv = weaponState.inv;
-    const rowH = 64, gap = 4, rowW = 194;
+    const rowH = 60, gap = 2, rowW = 194;
     const rowY = (i: number) => y + i * (rowH + gap);
     const isTarget = (slot: PartSlot) =>
       this.pick?.kind === 'partBag' && inv.parts[this.pick.index]?.slot === slot;
@@ -273,7 +276,7 @@ export class OverlayUI extends Phaser.Scene {
       this.track(pixelText(this, x + 32, ry + 28, `${STAT_NAMES[slot]}+${part.statValue}${slot >= 2 ? '%' : ''}`, 16, hex(P.textMuted)));
 
       for (let k = 0; k < 4; k++) {
-        const gx = x + rowW - 25, gy = ry + 4 + k * 14;
+        const gx = x + rowW - 25, gy = ry + 3 + k * 14;
         const unlocked = k < part.socketCount;
         const gem = part.gems[k];
         const gemTarget = this.pick?.kind === 'gemBag' && unlocked && gem == null;
@@ -316,55 +319,67 @@ export class OverlayUI extends Phaser.Scene {
   }
 
   private drawStatsSidebar(x: number, y: number, s: WeaponStats) {
-    const w = 92, h = 246;
+    const w = 104, h = 246;
     const box = this.track(this.add.graphics());
     box.fillStyle(P.panelAlt, 1);
     box.fillRoundedRect(x, y, w, h, 5);
     box.lineStyle(1, P.border, 1);
     box.strokeRoundedRect(x, y, w, h, 5);
 
+    this.track(pixelText(this, x + 7, y + 7, '属性', 16, hex(P.accent)));
+
     const rows = [
       {
-        value: `生命+${s.bonusHealth}`,
-        tip: ['生命', `上限 20+${s.bonusHealth}`, '来自首部件或生命宝石', '归零即死亡'],
+        label: '生命', value: `${gameState.maxHp}`, hot: s.bonusHealth > 0,
+        tip: ['生命上限', `当前 ${gameState.hp}/${gameState.maxHp}`, `基础 20，加成 +${s.bonusHealth}`, '归零即死亡'],
       },
       {
-        value: `攻击+${s.bonusAttack}`,
-        tip: ['攻击', `伤害 5+${s.bonusAttack}`, '来自中部件或攻击宝石', '混搭纯色也加成'],
+        label: '技力', value: `${gameState.maxEnergy}`, hot: false,
+        tip: ['技力上限', `当前 ${Math.floor(gameState.energy)}/${gameState.maxEnergy}`, '技能消耗，随层数提升'],
       },
       {
-        value: `防御+${s.bonusDefensePercent}%`,
-        tip: ['防御', `减伤 ${s.bonusDefensePercent}%`, '来自后部件或防御宝石', '按比例减免受伤'],
+        label: '攻击', value: `${5 + s.bonusAttack}`, hot: s.bonusAttack > 0,
+        tip: ['攻击', `基础 5，加成 +${s.bonusAttack}`, '来自中部件或攻击宝石', '混搭纯色也加成'],
       },
       {
-        value: `攻速+${s.bonusAttackSpeedPercent}%`,
-        tip: ['攻速', `当前 ${100 + s.bonusAttackSpeedPercent}%`, '来自末部件或攻速宝石', '越高攻击间隔越短'],
+        label: '防御', value: `${s.bonusDefensePercent}%`, hot: s.bonusDefensePercent > 0,
+        tip: ['防御', `受伤减免 ${s.bonusDefensePercent}%`, '来自后部件或防御宝石', '按比例减免'],
       },
       {
-        value: `吸血+${s.bonusLifestealPercent}%`,
+        label: '攻速', value: `${100 + s.bonusAttackSpeedPercent}%`, hot: s.bonusAttackSpeedPercent > 0,
+        tip: ['攻速', `加成 +${s.bonusAttackSpeedPercent}%`, '来自末部件或攻速宝石', '越高攻击间隔越短'],
+      },
+      {
+        label: '吸血', value: `${s.bonusLifestealPercent}%`, hot: s.bonusLifestealPercent > 0,
         tip: ['吸血', `伤害 ${s.bonusLifestealPercent}% 回血`, '来自吸血宝石', '多目标命中均可回'],
       },
       {
-        value: `炼金+${s.alchemyGoldPerKill}`,
+        label: '炼金', value: `×${1 + s.alchemyGoldPerKill}`, hot: s.alchemyGoldPerKill > 0,
         tip: ['炼金', `击杀金币 ×${1 + s.alchemyGoldPerKill}`, '来自炼金宝石', '金币掉落倍率'],
       },
     ];
+
     rows.forEach((row, i) => {
-      const ly = y + 6 + i * 20;
-      this.track(pixelText(this, x + 6, ly, row.value, 16, hex(P.textBody)));
+      const ly = y + 24 + i * 18;
+      this.track(pixelText(this, x + 7, ly, row.label, 16, hex(P.textMuted)));
+      this.track(pixelText(this, x + w - 7, ly, row.value, 16, hex(row.hot ? P.gold : P.textBody)).setOrigin(1, 0));
       const zone = this.track(this.add.zone(x + w / 2, ly + 8, w - 4, 18).setInteractive({ useHandCursor: true }));
       zone.on('pointerover', (p: Phaser.Input.Pointer) => this.showTooltip(row.tip, p));
       zone.on('pointerout', () => this.hideTooltip());
       zone.on('pointerdown', (p: Phaser.Input.Pointer) => p.event.stopPropagation());
     });
 
+    const dividerY = y + 150;
+    box.lineStyle(1, P.accent, 0.32);
+    box.lineBetween(x + 7, dividerY, x + w - 7, dividerY);
+
     const basic = getBasic(weaponState.weaponType);
     const heavy = getHeavy(weaponState.weaponType);
     const q = getQ(weaponState.weaponType);
     const e = getE(weaponState.weaponType);
-    this.track(pixelText(this, x + 6, y + 136, '招式', 16, hex(P.accent)));
+    this.track(pixelText(this, x + 7, dividerY + 4, '招式', 16, hex(P.accent)));
     [basic.name, heavy.name, q.name, e.name].forEach((name, i) => {
-      this.track(pixelText(this, x + 6, y + 158 + i * 20, name, 16, hex(P.textMuted)));
+      this.track(pixelText(this, x + 7, dividerY + 20 + i * 18, name, 16, hex(P.textMuted)));
     });
   }
 

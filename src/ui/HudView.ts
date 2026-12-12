@@ -1,4 +1,4 @@
-// HUD 渲染：血条/技力条/金币/层数/敌人计数/招式名 + 蓄力 tooltip + Toast
+// HUD 渲染：生命/技力/金币 + 层数/武器/敌人计数 + 蓄力 tooltip + Toast
 // 只负责 Phaser 渲染，业务数据由 GameScene 注入。
 import Phaser from 'phaser';
 import { CFG } from '../config';
@@ -8,6 +8,22 @@ import type { WeaponStats } from '../weapon/types';
 import type { Enemy } from '../entities/Enemy';
 
 const P = CFG.palette;
+
+// 左上状态板：生命、技力、金币
+const PANEL = { x: 8, y: 8, w: 210, h: 64 };
+const BAR_X = 16;
+const BAR_W = 136;
+const HP_Y = 17;
+const HP_H = 11;
+const EN_Y = 34;
+const EN_H = 8;
+const NUM_X = PANEL.x + PANEL.w - 8;
+
+// 右上信息板：层数、武器、剩余敌人
+const INFO = { x: CFG.view.w - 112, y: 8, w: 104, h: 64 };
+const INFO_X = INFO.x + INFO.w - 8;
+
+const tint = (color: number) => Phaser.Display.Color.HexStringToColor(hex(color)).color;
 
 export interface HudView {
   /** 初始化：创建容器 + 所有位图对象，挂到 scene */
@@ -39,12 +55,16 @@ export interface HudDrawParams {
 export function createHudView(): HudView {
   let scene: Phaser.Scene;
   let hud: Phaser.GameObjects.Container;
+  let hpGhostBar: Phaser.GameObjects.Graphics;
   let hpBar: Phaser.GameObjects.Graphics;
   let energyBar: Phaser.GameObjects.Graphics;
-  let techText: Phaser.GameObjects.BitmapText;
-  let layerText: Phaser.GameObjects.BitmapText;
+  let hpText: Phaser.GameObjects.BitmapText;
+  let energyText: Phaser.GameObjects.BitmapText;
   let goldText: Phaser.GameObjects.BitmapText;
+  let layerText: Phaser.GameObjects.BitmapText;
+  let weaponText: Phaser.GameObjects.BitmapText;
   let waveText: Phaser.GameObjects.BitmapText;
+  let ghostHp: number | undefined;
 
   let toast: Phaser.GameObjects.BitmapText | undefined;
   let toastTimer: Phaser.Time.TimerEvent | undefined;
@@ -52,60 +72,92 @@ export function createHudView(): HudView {
   let chargeBar: Phaser.GameObjects.Graphics | undefined;
   let chargeText: Phaser.GameObjects.BitmapText | undefined;
 
+  const panelBox = (g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number) => {
+    g.fillStyle(0x000000, 0.55);
+    g.fillRoundedRect(x, y, w, h, 4);
+    g.lineStyle(1, 0xffffff, 0.12);
+    g.strokeRoundedRect(x, y, w, h, 4);
+  };
+
   return {
     create(s: Phaser.Scene) {
       scene = s;
       hud = s.add.container(0, 0).setDepth(50).setScrollFactor(0);
 
-      const panel = s.add.graphics();
-      panel.fillStyle(0x000000, 0.5);
-      panel.fillRoundedRect(8, 8, 214, 64, 4);
-      panel.lineStyle(1, 0xffffff, 0.12);
-      panel.strokeRoundedRect(8, 8, 214, 64, 4);
-      hud.add(panel);
+      const bg = s.add.graphics();
+      panelBox(bg, PANEL.x, PANEL.y, PANEL.w, PANEL.h);
+      panelBox(bg, INFO.x, INFO.y, INFO.w, INFO.h);
+      hud.add(bg);
 
+      hpGhostBar = s.add.graphics();
       hpBar = s.add.graphics();
       energyBar = s.add.graphics();
-      hud.add([hpBar, energyBar]);
+      hud.add([hpGhostBar, hpBar, energyBar]);
 
-      techText = pixelText(s, 232, 54, '', 16, hex(P.energy)).setOrigin(0, 0);
-      layerText = pixelText(s, 232, 12, '', 16, hex(P.text)).setOrigin(0, 0);
-      goldText = pixelText(s, 232, 34, '', 16, hex(P.text)).setOrigin(0, 0);
-      waveText = pixelText(s, CFG.view.w - 12, 12, '', 16, hex(P.text)).setOrigin(1, 0);
+      hpText = pixelText(s, NUM_X, 12, '', 16, hex(P.text)).setOrigin(1, 0);
+      energyText = pixelText(s, NUM_X, 29, '', 16, hex(P.energy)).setOrigin(1, 0);
+      goldText = pixelText(s, BAR_X, 46, '', 16, hex(P.gold)).setOrigin(0, 0);
+      layerText = pixelText(s, INFO_X, 10, '', 16, hex(P.accent)).setOrigin(1, 0);
+      weaponText = pixelText(s, INFO_X, 28, '', 16, hex(P.text)).setOrigin(1, 0);
+      waveText = pixelText(s, INFO_X, 46, '', 16, hex(P.text)).setOrigin(1, 0);
+      hud.add([hpText, energyText, goldText, layerText, weaponText, waveText]);
 
-      hud.add([techText, layerText, goldText, waveText]);
-      const hint = pixelText(s, CFG.view.w / 2, CFG.view.h - 22, '左键普攻  长按蓄力  Q/E 技能  Shift 翻滚  I 背包  B 商店  ESC 暂停', 16, hex(P.textDim));
-      hint.setOrigin(0.5);
-      hint.setTint(Phaser.Display.Color.HexStringToColor(hex(P.textDim)).color);
+      const hint = pixelText(s, CFG.view.w / 2, CFG.view.h - 22,
+        '左键普攻  长按蓄力  Q/E 技能  Shift 翻滚  I 背包  B 商店  ESC 暂停', 16, hex(P.textDim)).setOrigin(0.5);
       hud.add(hint);
     },
 
     draw(p: HudDrawParams) {
-      const hp = p.hp / Math.max(1, p.maxHp);
-      const en = p.energy / p.maxEnergy;
+      const maxHp = Math.max(1, p.maxHp);
+      const hpRatio = Phaser.Math.Clamp(p.hp / maxHp, 0, 1);
+      const maxEn = Math.max(1, p.maxEnergy);
+      const enRatio = Phaser.Math.Clamp(p.energy / maxEn, 0, 1);
+
+      if (ghostHp === undefined || ghostHp < p.hp || ghostHp > maxHp) ghostHp = p.hp;
+      ghostHp = Math.max(p.hp, ghostHp - maxHp * 0.015);
+      const ghostRatio = Phaser.Math.Clamp(ghostHp / maxHp, 0, 1);
+
+      const low = hpRatio <= 0.3;
+      const pulse = low ? 0.65 + 0.35 * (0.5 + 0.5 * Math.sin(scene.time.now / 160)) : 1;
+
+      hpGhostBar.clear();
+      hpGhostBar.fillStyle(0x000000, 0.88);
+      hpGhostBar.fillRect(BAR_X, HP_Y, BAR_W, HP_H);
+      hpGhostBar.fillStyle(0xffc0b8, 0.5);
+      hpGhostBar.fillRect(BAR_X, HP_Y, BAR_W * ghostRatio, HP_H);
 
       hpBar.clear();
-      hpBar.fillStyle(0x000000, 0.85); hpBar.fillRect(16, 16, 198, 14);
-      hpBar.fillStyle(P.hp, 1); hpBar.fillRect(16, 16, 198 * hp, 14);
-      hpBar.lineStyle(1, 0xffffff, 0.25); hpBar.strokeRect(16, 16, 198, 14);
+      hpBar.fillStyle(low ? 0xff5a5a : P.hp, pulse);
+      hpBar.fillRect(BAR_X, HP_Y, BAR_W * hpRatio, HP_H);
+      hpBar.fillStyle(0xffffff, 0.16);
+      hpBar.fillRect(BAR_X, HP_Y, BAR_W * hpRatio, 3);
+      hpBar.lineStyle(1, 0x000000, 0.32);
+      for (let mark = 5; mark < maxHp; mark += 5) {
+        const x = BAR_X + (BAR_W * mark) / maxHp;
+        hpBar.lineBetween(x, HP_Y, x, HP_Y + HP_H);
+      }
+      hpBar.lineStyle(1, 0xffffff, 0.22);
+      hpBar.strokeRect(BAR_X, HP_Y, BAR_W, HP_H);
 
       energyBar.clear();
-      energyBar.fillStyle(0x000000, 0.85); energyBar.fillRect(16, 36, 198, 9);
-      energyBar.fillStyle(P.energy, 1); energyBar.fillRect(16, 36, 198 * en, 9);
+      energyBar.fillStyle(0x000000, 0.88);
+      energyBar.fillRect(BAR_X, EN_Y, BAR_W, EN_H);
+      energyBar.fillStyle(P.energy, 0.95);
+      energyBar.fillRect(BAR_X, EN_Y, BAR_W * enRatio, EN_H);
+      energyBar.lineStyle(1, 0xffffff, 0.14);
+      energyBar.strokeRect(BAR_X, EN_Y, BAR_W, EN_H);
 
-      techText.setText(`技力 ${Math.floor(p.energy)}/${p.maxEnergy}`)
-        .setTint(Phaser.Display.Color.HexStringToColor(hex(P.energy)).color);
+      hpText.setText(`${Math.max(0, Math.ceil(p.hp))}/${p.maxHp}`)
+        .setTint(tint(low ? 0xff9a94 : P.text));
+      energyText.setText(`${Math.floor(p.energy)}/${p.maxEnergy}`).setTint(tint(P.energy));
+      goldText.setText(`◆ ${p.gold}`).setTint(tint(P.gold));
 
-      const wname = ['骑士剑', '长枪', '巨斧'][p.weaponType];
-      layerText.setText(`第 ${p.layer} 层 · ${wname}`)
-        .setTint(Phaser.Display.Color.HexStringToColor(hex(P.accent)).color);
-
-      goldText.setText(`◆${p.gold} 攻${5 + p.stats.bonusAttack} 防${p.stats.bonusDefensePercent}% 速${100 + p.stats.bonusAttackSpeedPercent}%`)
-        .setTint(Phaser.Display.Color.HexStringToColor(hex(P.gold)).color);
+      layerText.setText(`第 ${p.layer} 层`).setTint(tint(P.accent));
+      weaponText.setText(['骑士剑', '长枪', '巨斧'][p.weaponType]);
 
       const alive = p.enemies.filter(e => !e.isDead).length;
-      waveText.setText(p.portalActive ? '✦ 已清场' : `敌人 ${alive + p.enemiesToSpawn}`)
-        .setTint(Phaser.Display.Color.HexStringToColor(p.portalActive ? '#8fd468' : hex(P.text)).color);
+      waveText.setText(p.portalActive ? '已清场' : `敌人 ${alive + p.enemiesToSpawn}`)
+        .setTint(tint(p.portalActive ? 0x8fd468 : P.textBody));
     },
 
     setCharge(charging, ratio, playerX, playerY, heavyName) {
