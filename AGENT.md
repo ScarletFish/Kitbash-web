@@ -1,6 +1,6 @@
 # Kitbash-Web
 
-Phaser 3 + TypeScript 的 2D 武器组装 Roguelike 浏览器小游戏。
+Phaser 4 + TypeScript 的 2D 武器组装 Roguelike 浏览器小游戏。
 
 ## Workflow
 
@@ -10,8 +10,8 @@ Phaser 3 + TypeScript 的 2D 武器组装 Roguelike 浏览器小游戏。
 | 设计讨论 | 先讨论定稿再动手 |
 | 明确的小 bug（已知位置 + 已知改法） | 直接修，修完报告 |
 | 微调（文案/样式） | 直接执行，改完报告 |
-| 改战斗逻辑 / 招式 / 数值 | 先读 ARCHITECTURE.md 的 Service 层和招式系统，确认改哪一层 |
-| 改 UI 渲染 | 先读 ARCHITECTURE.md 的 UI Abstraction 层，确定改 CombatFx/HudView 还是 Scene |
+| 改战斗逻辑 / 招式 / 数值 | 先读 docs/ARCHITECTURE.md 的 Service 层和招式系统，确认改哪一层 |
+| 改 UI 渲染 | 先读 docs/ARCHITECTURE.md 的 UI Abstraction 层，确定改 CombatFx/HudView 还是 Scene |
 
 **硬闸门：需求与方案需经用户过目确认后再进入实现。用户沉默、"随便"、"你决定"均视为等待方案输出。**
 
@@ -22,12 +22,12 @@ Phaser 3 + TypeScript 的 2D 武器组装 Roguelike 浏览器小游戏。
 1. **只列正向**：文档只陈述「是什么、要什么」
 2. **YAGNI**：等真实需求出现再写代码、留接口、写文档
 3. **Service 层纯 TypeScript**：`src/weapon/` 所有文件仅依赖标准库
-4. **注释策略**：见 COMMENTS.md
+4. **注释策略**：见 docs/COMMENTS.md
 5. **一个 commit = 一个完成的工作单元**：功能 + 测试 + 文档（如有）一起提交
 
 ## 技术栈
 
-- Phaser 3 命令式渲染
+- Phaser 4 命令式渲染
 - TypeScript（ES module，tsx 宽松模式跑测试）
 - 无外部状态管理框架（State Singleton + subscribe 回调）
 
@@ -42,10 +42,10 @@ Phaser 3 + TypeScript 的 2D 武器组装 Roguelike 浏览器小游戏。
 
 ## 架构文档
 
-详见 ARCHITECTURE.md。增行前先跟用户确认。
+详见 docs/ARCHITECTURE.md。增行前先跟用户确认。
 
 ## Git 提交
 
-格式见 COMMIT_CONVENTION.md。
+格式见 docs/COMMIT_CONVENTION.md。
 
 AI 在用户明确说"提交"时执行 commit。
