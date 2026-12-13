@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { CFG } from '../config';
 import { gameState } from '../gameState';
+import { writeSave, setRoomCleared } from '../save';
 import { Player } from '../entities/Player';
 import { Enemy } from '../entities/Enemy';
 import { weaponState } from '../weapon/state';
@@ -41,11 +42,12 @@ export class GameScene extends Phaser.Scene {
   drops: Drop[] = [];
 
   layer = 1;
-  kills = 0;
+  private cleared = false;
   private enemiesToSpawn = 0;
   private spawnTimer = 0;
   private portal?: Phaser.GameObjects.Image;
   private portalActive = false;
+  private portalArmed = false;
   private playerLight?: Phaser.GameObjects.PointLight;
 
   private hud!: HudView;
@@ -58,10 +60,12 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  init(data: { layer?: number }) {
+  init(data: { layer?: number; cleared?: boolean }) {
     this.layer = data?.layer ?? 1;
+    this.cleared = data?.cleared ?? false;
+    setRoomCleared(this.cleared);
     this.enemies = []; this.projectiles = []; this.drops = [];
-    this.enemiesToSpawn = 0; this.portalActive = false; this.kills = 0;
+    this.enemiesToSpawn = 0; this.portalActive = false; this.portalArmed = false;
   }
 
   create() {
@@ -76,9 +80,11 @@ export class GameScene extends Phaser.Scene {
     this.hud = createHudView();
     this.hud.create(this);
 
-    this.enemiesToSpawn = 5 + this.layer * 2;
+    this.enemiesToSpawn = this.cleared ? 0 : 5 + this.layer * 2;
     this.spawnTimer = 0;
-    this.hud.showToast(`第 ${this.layer} 层 · 敌人来袭`, P.accent);
+    if (this.cleared) this.openPortal();
+    else this.hud.showToast(`第 ${this.layer} 层 · 敌人来袭`, P.accent);
+    writeSave();
 
     this.input.keyboard?.on('keydown-B', () => this.openOverlay('shop'));
     this.input.keyboard?.on('keydown-I', () => this.openOverlay('inventory'));
@@ -91,6 +97,11 @@ export class GameScene extends Phaser.Scene {
       this.player?.destroy();
       this.hud?.destroy();
     });
+
+    const params = new URLSearchParams(window.location.search);
+    const ui = params.get('ui');
+    if (ui === 'inventory' || ui === 'shop') this.openOverlay(ui);
+    else if (params.get('scene') === 'pause') this.openPause();
   }
 
   private openOverlay(mode: 'shop' | 'inventory') {
@@ -195,7 +206,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private setupPlayer() {
-    this.player = new Player(this, CFG.room.w / 2, CFG.room.h - 70, this.layer);
+    this.player = new Player(this, CFG.room.w / 2, CFG.room.h - 90, this.layer);
     this.playerLight = addPlayerGlow(this, this.player.x, this.player.y);
     this.player.onAttack = (move, x, y, a, dmgMult, heavy) => this.executeMove(move, x, y, a, dmgMult, heavy);
     this.player.onSkillQ = (def) => {
@@ -218,7 +229,7 @@ export class GameScene extends Phaser.Scene {
     this.player.onDodge = () => burst(this, this.player.x, this.player.y, P.accent, 6);
     this.player.onDeath = () => {
       this.hud.showToast('YOU DIED', 0xff4444);
-      this.time.delayedCall(1200, () => { weaponState.reset(); gameState.reset(1); this.scene.restart({ layer: 1 }); });
+      this.time.delayedCall(1200, () => { weaponState.reset(); gameState.reset(1); this.scene.restart({ layer: 1, cleared: false }); });
     };
   }
 
@@ -366,7 +377,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private onEnemyDeath(e: Enemy) {
-    this.kills++;
+    gameState.addKills();
     flash(this, e.x, e.y, e.isBoss ? P.hp : P.glow, e.isBoss ? 110 : 54, e.isBoss ? 1.1 : 0.6);
     burst(this, e.x, e.y, e.isBoss ? 0xff5252 : 0xffffff, e.isBoss ? 18 : 8);
     const rng = Math.random;
@@ -406,6 +417,14 @@ export class GameScene extends Phaser.Scene {
       sprite.setScale(1.4).setTint(0x66ddff);
     }
     this.drops.push({ sprite, kind, bob: Math.random() * 6.28, partData, gemData });
+  }
+
+  private openPortal() {
+    this.portalActive = true;
+    this.portal = this.add.image(CFG.room.w / 2, CFG.room.h - CFG.room.wall - 26, 'portal').setDepth(6).setInteractive({ useHandCursor: true });
+    this.tweens.add({ targets: this.portal, alpha: 0.55, yoyo: true, repeat: -1, duration: 600 });
+    addPortalGlow(this, this.portal.x, this.portal.y);
+    this.hud.showToast('传送门已开启 — 进入下一层', P.accent);
   }
 
   // ---------- 主循环 ----------
@@ -483,16 +502,18 @@ export class GameScene extends Phaser.Scene {
     // 清场 → 传送门 → 下一层
     const alive = this.enemies.filter(e => !e.isDead);
     if (!this.portalActive && this.enemiesToSpawn === 0 && alive.length === 0) {
-      this.portalActive = true;
-      this.portal = this.add.image(CFG.room.w / 2, CFG.room.h - CFG.room.wall - 26, 'portal').setDepth(6).setInteractive({ useHandCursor: true });
-      this.tweens.add({ targets: this.portal, alpha: 0.55, yoyo: true, repeat: -1, duration: 600 });
-      addPortalGlow(this, this.portal.x, this.portal.y);
-      this.hud.showToast('传送门已开启 — 进入下一层', P.accent);
+      this.cleared = true;
+      setRoomCleared(true);
+      this.openPortal();
+      writeSave();
     }
-    if (this.portalActive && this.portal &&
-        Phaser.Math.Distance.Between(this.portal.x, this.portal.y, this.player.x, this.player.y) < 22) {
-      this.portalActive = false;
-      this.scene.restart({ layer: this.layer + 1 });
+    if (this.portalActive && this.portal) {
+      const dist = Phaser.Math.Distance.Between(this.portal.x, this.portal.y, this.player.x, this.player.y);
+      if (dist > 34) this.portalArmed = true;
+      if (this.portalArmed && dist < 22) {
+        this.portalActive = false;
+        this.scene.restart({ layer: this.layer + 1, cleared: false });
+      }
     }
 
     this.hud.draw({
@@ -507,6 +528,7 @@ export class GameScene extends Phaser.Scene {
       enemies: this.enemies,
       enemiesToSpawn: this.enemiesToSpawn,
       portalActive: this.portalActive,
+      ...this.player.cooldownInfo(),
     });
   }
 }

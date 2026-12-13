@@ -154,10 +154,9 @@ export class Enemy {
       g.fillPath();
       g.strokePath();
     } else if (this.kind === 'archer') {
-      // 断续暗红瞄准线：够看懂，又不至于在冷光场里横穿整个屏幕
       const dx = Math.cos(angle);
       const dy = Math.sin(angle);
-      g.lineStyle(1, 0xc25a5a, 0.42);
+      g.lineStyle(2, color, 0.9);
       for (let d = 12; d < 260; d += 15) {
         g.lineBetween(this.x + dx * d, this.y + dy * d, this.x + dx * (d + 8), this.y + dy * (d + 8));
       }

@@ -1,9 +1,8 @@
 import Phaser from 'phaser';
 import { CFG } from '../config';
-import { gameState } from '../gameState';
 import { hex } from '../palette';
 import { pixelText } from '../textures';
-import { weaponState } from '../weapon/state';
+import { resetProgress } from '../save';
 
 const P = CFG.palette;
 
@@ -65,8 +64,7 @@ export class PauseScene extends Phaser.Scene {
   }
 
   private restartGame() {
-    weaponState.reset();
-    gameState.reset(1);
+    resetProgress();
     const game = this.scene.get('game');
     this.scene.resume('game');
     game.scene.restart({ layer: 1 });
@@ -74,8 +72,6 @@ export class PauseScene extends Phaser.Scene {
   }
 
   private toMenu() {
-    weaponState.reset();
-    gameState.reset(1);
     this.scene.stop('game');
     this.scene.switch('menu');
   }

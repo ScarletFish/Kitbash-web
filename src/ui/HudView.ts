@@ -50,6 +50,10 @@ export interface HudDrawParams {
   enemies: Enemy[];
   enemiesToSpawn: number;
   portalActive: boolean;
+  qRemaining: number;
+  qTotal: number;
+  eRemaining: number;
+  eTotal: number;
 }
 
 export function createHudView(): HudView {
@@ -64,6 +68,11 @@ export function createHudView(): HudView {
   let layerText: Phaser.GameObjects.BitmapText;
   let weaponText: Phaser.GameObjects.BitmapText;
   let waveText: Phaser.GameObjects.BitmapText;
+  let qSkillText: Phaser.GameObjects.BitmapText;
+  let eSkillText: Phaser.GameObjects.BitmapText;
+  let qCdText: Phaser.GameObjects.Text;
+  let eCdText: Phaser.GameObjects.Text;
+  let skillRing: Phaser.GameObjects.Graphics;
   let ghostHp: number | undefined;
 
   let toast: Phaser.GameObjects.BitmapText | undefined;
@@ -100,7 +109,12 @@ export function createHudView(): HudView {
       layerText = pixelText(s, INFO_X, 10, '', 16, hex(P.accent)).setOrigin(1, 0);
       weaponText = pixelText(s, INFO_X, 28, '', 16, hex(P.text)).setOrigin(1, 0);
       waveText = pixelText(s, INFO_X, 46, '', 16, hex(P.text)).setOrigin(1, 0);
-      hud.add([hpText, energyText, goldText, layerText, weaponText, waveText]);
+      skillRing = s.add.graphics();
+      qSkillText = pixelText(s, 18, 82, 'Q', 16, hex(P.text)).setOrigin(0.5);
+      eSkillText = pixelText(s, 40, 82, 'E', 16, hex(P.text)).setOrigin(0.5);
+      qCdText = s.add.text(18, 93, '', { fontFamily: 'monospace', fontSize: '10px', color: hex(P.textBody) }).setOrigin(0.5, 0);
+      eCdText = s.add.text(40, 93, '', { fontFamily: 'monospace', fontSize: '10px', color: hex(P.textBody) }).setOrigin(0.5, 0);
+      hud.add([hpText, energyText, goldText, layerText, weaponText, waveText, skillRing, qSkillText, eSkillText, qCdText, eCdText]);
 
       const hint = pixelText(s, CFG.view.w / 2, CFG.view.h - 22,
         '左键普攻  长按蓄力  Q/E 技能  Shift 翻滚  I 背包  B 商店  ESC 暂停', 16, hex(P.textDim)).setOrigin(0.5);
@@ -158,6 +172,30 @@ export function createHudView(): HudView {
       const alive = p.enemies.filter(e => !e.isDead).length;
       waveText.setText(p.portalActive ? '已清场' : `敌人 ${alive + p.enemiesToSpawn}`)
         .setTint(tint(p.portalActive ? 0x8fd468 : P.textBody));
+
+      const drawSkill = (
+        x: number, remaining: number, total: number,
+        labelText: Phaser.GameObjects.BitmapText, cdText: Phaser.GameObjects.Text,
+      ) => {
+        const ready = remaining <= 0;
+        const ratio = ready ? 1 : Math.max(0, 1 - remaining / Math.max(1, total));
+        const cy = 82;
+        const r = 10;
+        skillRing.fillStyle(0x000000, 0.6);
+        skillRing.fillCircle(x, cy, r + 1);
+        skillRing.lineStyle(2, 0xffffff, 0.18);
+        skillRing.strokeCircle(x, cy, r);
+        skillRing.lineStyle(2, ready ? P.accent : P.energy, 0.95);
+        skillRing.beginPath();
+        skillRing.arc(x, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * ratio, false);
+        skillRing.strokePath();
+        labelText.setTint(tint(ready ? P.accent : P.textDim));
+        cdText.setText(ready ? '' : `${Math.ceil(remaining / 1000)}`)
+          .setColor(hex(P.textBody));
+      };
+      skillRing.clear();
+      drawSkill(18, p.qRemaining, p.qTotal, qSkillText, qCdText);
+      drawSkill(40, p.eRemaining, p.eTotal, eSkillText, eCdText);
     },
 
     setCharge(charging, ratio, playerX, playerY, heavyName) {

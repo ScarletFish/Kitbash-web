@@ -14,6 +14,7 @@ export const CFG = {
     dodgeTime: 260,      // 翻滚时长 ms
     dodgeInvuln: 300,    // 无敌帧 ms
     attackCd: 320,
+    chargeMinMs: 300,
     attackRange: 46,
     attackArc: 1.15,     // 扇形弧度
     attackDamage: 6,

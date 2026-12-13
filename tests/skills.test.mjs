@@ -5,6 +5,7 @@ import {
   MoveKind,
 } from '../src/weapon/skills.ts';
 import { WeaponType as W } from '../src/weapon/types.ts';
+import { CFG } from '../src/config.ts';
 
 test('三武器各有普攻/重击/Q/E，招式名不重复', () => {
   const names = new Set();
@@ -78,6 +79,14 @@ test('Q技能均为增益，消耗技力10', () => {
     assert.equal(q.techCost, 10);
     assert.ok(['damage', 'aspd', 'crack'].includes(q.buff));
     assert.ok(q.duration >= 20000);
+  }
+});
+
+test('三武器 Q/E 冷却可显示，蓄力释放阈值 300ms', () => {
+  assert.equal(CFG.player.chargeMinMs, 300);
+  for (const w of [W.KnightSword, W.Spear, W.Axe]) {
+    assert.ok(getQ(w).cd > 0);
+    assert.ok(getE(w).cd > 0);
   }
 });
 

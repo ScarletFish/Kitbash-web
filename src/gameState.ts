@@ -66,7 +66,8 @@ class GameState {
   get kills() { return this._kills; }
 
   setLayer(layer: number) {
-    const next = Math.max(1, Math.min(3, layer));
+    const next = Math.max(1, Math.min(999, Math.floor(layer)));
+    if (next === this._layer && this._maxEnergy === techMaxForLayer(next)) return;
     this._layer = next;
     this._maxEnergy = techMaxForLayer(next);
     this._energy = this._maxEnergy;
@@ -104,10 +105,24 @@ class GameState {
     this._gold = 0;
     this._hp = CFG.player.hpMax;
     this._maxHp = CFG.player.hpMax;
-    this._layer = Math.max(1, Math.min(3, layer));
+    this._layer = Math.max(1, Math.min(999, Math.floor(layer)));
     this._maxEnergy = techMaxForLayer(this._layer);
     this._energy = this._maxEnergy;
     this._kills = 0;
+    this.emit();
+  }
+
+  restore(snapshot: {
+    layer: number; hp: number; maxHp: number; energy: number;
+    maxEnergy: number; gold: number; kills: number;
+  }) {
+    this._layer = Math.max(1, Math.min(999, Math.floor(snapshot.layer)));
+    this._maxHp = snapshot.maxHp;
+    this._hp = Math.min(Math.max(0, snapshot.hp), snapshot.maxHp);
+    this._maxEnergy = snapshot.maxEnergy;
+    this._energy = Math.min(Math.max(0, snapshot.energy), snapshot.maxEnergy);
+    this._gold = snapshot.gold;
+    this._kills = snapshot.kills;
     this.emit();
   }
 }

@@ -3,6 +3,7 @@ import { buildTextures, registerAnimations, pixelText } from '../textures';
 import { loadPartTextures } from '../weapon/partTextures';
 import { CFG } from '../config';
 import { hex } from '../palette';
+import { readSave, restoreSave, resetProgress } from '../save';
 
 const P = CFG.palette;
 
@@ -96,19 +97,51 @@ export class MenuScene extends Phaser.Scene {
     line.lineStyle(1, P.accent, 0.4);
     line.lineBetween(CFG.view.w / 2 - 120, 160, CFG.view.w / 2 + 120, 160);
 
-    // 开始按钮
-    this.startBtn = this.makeButton(CFG.view.w / 2, 205, 200, 42, '开始游戏', true, () => {
-      this.cameras.main.fadeOut(250, 0, 0, 0);
-      this.time.delayedCall(260, () => this.scene.start('game', { layer: 1 }));
+    // 存档入口
+    const save = readSave();
+    this.startBtn = this.makeButton(CFG.view.w / 2, 202, 200, 40, save ? `继续游戏（第${save.layer}层）` : '开始游戏', true, () => {
+      if (save) restoreSave(save);
+      else resetProgress();
+      this.startGame(save ? save.layer : 1, save?.cleared ?? false);
     });
+    if (save) {
+      this.makeButton(CFG.view.w / 2, 250, 160, 30, '重新开始', false, () => {
+        resetProgress();
+        this.startGame(1, false);
+      });
+    }
 
     // 操作说明入口
-    this.makeButton(CFG.view.w / 2, 252, 160, 34, '操作说明', false, () => {
+    this.makeButton(CFG.view.w / 2, save ? 298 : 252, 160, 34, '操作说明', false, () => {
       this.cameras.main.fadeOut(200, 0, 0, 0);
       this.time.delayedCall(210, () => this.scene.start('help'));
     });
 
     this.cameras.main.fadeIn(300, 0, 0, 0);
+    this.applyDeepLink();
+  }
+
+  private startGame(layer: number, cleared: boolean) {
+    this.cameras.main.fadeOut(250, 0, 0, 0);
+    this.time.delayedCall(260, () => this.scene.start('game', { layer, cleared }));
+  }
+
+  private applyDeepLink() {
+    const params = new URLSearchParams(window.location.search);
+    const target = params.get('scene');
+    if (target === 'help') {
+      this.time.delayedCall(0, () => this.scene.start('help'));
+      return;
+    }
+    if (target !== 'game' && target !== 'pause' && !params.get('ui')) return;
+
+    const save = params.get('save') === '1' ? readSave() : null;
+    if (save) restoreSave(save);
+    const rawLayer = Number(params.get('layer'));
+    const layer = Number.isFinite(rawLayer) && rawLayer >= 1
+      ? Math.min(999, Math.floor(rawLayer))
+      : save?.layer ?? 1;
+    this.time.delayedCall(0, () => this.scene.start('game', { layer, cleared: save?.cleared ?? false }));
   }
 
   private makeButton(x: number, y: number, w: number, h: number, label: string, primary: boolean, onClick: () => void) {

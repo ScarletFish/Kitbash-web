@@ -28,8 +28,8 @@ export class Player {
   private dodgeRechargeAt = 0;
   private lastAttack = 0;
   private lastHeavy = 0;
-  private lastQ = 0;
-  private lastE = 0;
+  private lastQ = -99999;
+  private lastE = -99999;
   private dodgeUntil = 0;
   private invulnUntil = 0;
   private attackHeld = false;    // 左键/空格按住状态
@@ -176,7 +176,7 @@ export class Player {
     // E 技能
     if (Phaser.Input.Keyboard.JustDown(k.E)) this.tryCastE(time, w, world);
 
-    // 左键 / 空格：单击一次出一段普攻；按住 ≥200ms 转蓄力，松手释放重击
+    // 左键 / 空格：单击一次出一段普攻；按住 ≥300ms 转蓄力，松手释放重击
     // 蓄满时长按武器：剑/枪 2s、斧 1.5s；倍率剑 1.5→2.5、枪/斧 1.5→2.0
     const held = ptr.leftButtonDown() || k.SPACE.isDown;
     const chargeMs = w === 2 ? 1500 : 2000;
@@ -186,7 +186,7 @@ export class Player {
       this.tryBasic(time, w);
     } else if (held && this.attackHeld) {
       const heldTime = time - this.chargeSince;
-      if (heldTime >= 200) {
+      if (heldTime >= CFG.player.chargeMinMs) {
         this.chargeRatio = Math.min(1, heldTime / chargeMs);
         this.isCharging = true;
         this.onChargeChange?.(true, this.chargeRatio);
@@ -281,6 +281,18 @@ export class Player {
       weaponState.holyStanceUntil = time + 5000;
     }
     this.onSkillE?.(e, this.x, this.y, this.facing, world.x, world.y, this.dmgMultiplier());
+  }
+
+  cooldownInfo() {
+    const qCd = getQ(weaponState.weaponType).cd;
+    const eCd = getE(weaponState.weaponType).cd;
+    const now = this.scene.time.now;
+    return {
+      qRemaining: Math.max(0, qCd - (now - this.lastQ)),
+      qTotal: qCd,
+      eRemaining: Math.max(0, eCd - (now - this.lastE)),
+      eTotal: eCd,
+    };
   }
 
   takeDamage(dmg: number) {

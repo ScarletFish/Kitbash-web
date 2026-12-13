@@ -1,7 +1,7 @@
 // 跨场景共享的武器运行时状态（单例）。切层/开关背包不丢装备与 buff。
 import { WeaponInventory } from './inventoryModel';
 import { calculateStats, currentWeaponType } from './runtime';
-import { type WeaponStats, type WeaponType, WeaponType as WT, PartSlot as PS, GemType as G, type PartInstance } from './types';
+import { type WeaponStats, type WeaponType, type GemType, WeaponType as WT, PartSlot as PS, GemType as G, type PartInstance } from './types';
 
 class WeaponState {
   private listeners = new Set<() => void>();
@@ -33,6 +33,21 @@ class WeaponState {
   /** 当前武器类型（首部位决定招式） */
   get weaponType(): WeaponType {
     return currentWeaponType(this.inv.equipped);
+  }
+
+  /** 从存档恢复装备与背包 */
+  restore(data: {
+    starterGiven: boolean;
+    equipped: PartInstance[];
+    parts: (PartInstance | null)[];
+    gems: (GemType | null)[];
+  }) {
+    this.inv.equipped = data.equipped.slice();
+    this.inv.parts = data.parts.slice();
+    this.inv.gems = data.gems.slice();
+    this.starterGiven = data.starterGiven;
+    this.damageBuffUntil = this.aspdBuffUntil = this.extraCrackUntil = this.holyStanceUntil = 0;
+    this.recalc();
   }
 
   /** 重置一局（新游戏） */
