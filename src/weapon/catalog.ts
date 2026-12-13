@@ -4,6 +4,7 @@ import {
   type GemType, type PartInstance,
   PartSlot, WeaponType, PART_SLOTS, GemType as G,
 } from './types';
+import { dropTierForLayer } from '../curves';
 
 export type Rng = () => number;
 
@@ -49,7 +50,7 @@ function valuesTable(slot: PartSlot): number[][] {
   }
 }
 
-const layerIndex = (layer: number) => Math.max(0, Math.min(2, layer - 1));
+const layerIndex = (layer: number) => dropTierForLayer(layer);
 
 /** 按层数抽档位，再在档内等概率抽具体词条值 */
 export function rollStatValue(slot: PartSlot, layer: number, rng: Rng): number {

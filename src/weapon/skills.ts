@@ -41,10 +41,7 @@ const basic: Record<number, MoveDef> = {
   [W.Axe]:         { kind: MoveKind.Spin, name: '横扫', desc: '全向横扫', mult: 1.3, shape: 'sector', fx: 'spin', range: 44, arc: 6.284, techCost: 0, cd: 420, color: 0xffc8a0 },
 };
 
-/** 技力上限：原项目 SetLayer = 20 + (layer-1)*20，layer 夹取 1..3 */
-export function techMaxForLayer(layer: number): number {
-  return 20 + (Math.max(1, Math.min(3, layer)) - 1) * 20;
-}
+export { techMaxForLayer } from '../curves';
 
 // 重击（蓄力）：剑气穿透 / 四连刺 / 砸地裂痕
 const heavy: Record<number, MoveDef> = {

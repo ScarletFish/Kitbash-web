@@ -1,6 +1,7 @@
 // 商店经济：估价、刷新、购买、卖出。纯函数，零引擎依赖，可 mock 测试。
 import { gemKind, GemType, type PartInstance, type WeaponType, type PartSlot } from './types';
 import { PART_SLOTS } from './types';
+import { partBaseForLayer } from '../curves';
 
 export type ShopKind = 'potion' | 'gem' | 'part';
 
@@ -107,7 +108,7 @@ export function purchase(input: PurchaseInput): PurchaseResult {
 
   // part：随机部位、当前武器类型、词条随层数
   const slot = PART_SLOTS[Math.floor(rng() * 4)];
-  const statBase = 3 + layer * 2;
+  const statBase = partBaseForLayer(layer);
   const socketCount = rng() < 0.6 ? 1 : 2;
   const part: PartInstance = {
     id: Math.floor(rng() * 1e9),

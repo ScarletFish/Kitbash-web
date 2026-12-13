@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { CFG } from '../config';
+import { enemyCountForLayer } from '../curves';
 import { gameState } from '../gameState';
 import { writeSave, setRoomCleared } from '../save';
 import { Player } from '../entities/Player';
@@ -81,7 +82,7 @@ export class GameScene extends Phaser.Scene {
     this.hud = createHudView();
     this.hud.create(this);
 
-    this.enemiesToSpawn = this.cleared ? 0 : 5 + this.layer * 2;
+    this.enemiesToSpawn = this.cleared ? 0 : enemyCountForLayer(this.layer);
     this.spawnTimer = 0;
     if (this.cleared) this.openPortal();
     else this.hud.showToast(`第 ${this.layer} 层 · 敌人来袭`, P.accent);
