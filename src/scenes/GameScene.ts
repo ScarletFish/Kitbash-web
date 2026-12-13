@@ -63,6 +63,7 @@ export class GameScene extends Phaser.Scene {
   init(data: { layer?: number; cleared?: boolean }) {
     this.layer = data?.layer ?? 1;
     this.cleared = data?.cleared ?? false;
+    if (import.meta.env.DEV) console.log('[game] init', `layer=${this.layer}`, `cleared=${this.cleared}`, location.origin);
     setRoomCleared(this.cleared);
     this.enemies = []; this.projectiles = []; this.drops = [];
     this.enemiesToSpawn = 0; this.portalActive = false; this.portalArmed = false;

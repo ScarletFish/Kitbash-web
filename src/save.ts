@@ -133,6 +133,10 @@ export function parseSave(raw: string | null): SaveData | null {
   }
 }
 
+const SAVE_LOG = typeof import.meta.env !== 'undefined' && import.meta.env.DEV;
+const saveLog = (...args: unknown[]) => { if (SAVE_LOG) console.log('[save]', ...args); };
+const currentOrigin = () => typeof location === 'undefined' ? 'n/a' : location.origin;
+
 function storage(): Storage | null {
   try {
     return typeof localStorage === 'undefined' ? null : localStorage;
@@ -143,29 +147,51 @@ function storage(): Storage | null {
 
 export function readSave(): SaveData | null {
   const store = storage();
-  if (!store) return null;
+  if (!store) {
+    saveLog('read skipped: localStorage unavailable', currentOrigin());
+    return null;
+  }
   try {
-    return parseSave(store.getItem(SAVE_KEY));
-  } catch {
+    const raw = store.getItem(SAVE_KEY);
+    if (!raw) {
+      saveLog('read: no save', currentOrigin());
+      return null;
+    }
+    const save = parseSave(raw);
+    saveLog('read:', currentOrigin(), save ? `layer=${save.layer} cleared=${save.cleared} bytes=${raw.length}` : 'invalid save');
+    return save;
+  } catch (err) {
+    saveLog('read failed:', currentOrigin(), err);
     return null;
   }
 }
 
 export function writeSave(): void {
   const store = storage();
-  if (!store) return;
+  if (!store) {
+    saveLog('write skipped: localStorage unavailable', currentOrigin());
+    return;
+  }
   try {
-    store.setItem(SAVE_KEY, JSON.stringify(captureSave()));
-  } catch {
+    const raw = JSON.stringify(captureSave());
+    store.setItem(SAVE_KEY, raw);
+    saveLog('write:', currentOrigin(), `layer=${gameState.layer} bytes=${raw.length}`);
+  } catch (err) {
+    saveLog('write failed:', currentOrigin(), err);
   }
 }
 
 export function clearSave(): void {
   const store = storage();
-  if (!store) return;
+  if (!store) {
+    saveLog('clear skipped: localStorage unavailable', currentOrigin());
+    return;
+  }
   try {
     store.removeItem(SAVE_KEY);
-  } catch {
+    saveLog('clear:', currentOrigin());
+  } catch (err) {
+    saveLog('clear failed:', currentOrigin(), err);
   }
 }
 
@@ -174,12 +200,14 @@ export function setRoomCleared(value: boolean): void {
 }
 
 export function restoreSave(data: SaveData): void {
+  saveLog('restore:', `layer=${data.layer} cleared=${data.cleared}`);
   roomCleared = data.cleared;
   weaponState.restore(data.weapon);
   gameState.restore(data);
 }
 
 export function resetProgress(): void {
+  saveLog('reset progress');
   roomCleared = false;
   clearSave();
   weaponState.reset();

@@ -99,6 +99,7 @@ export class MenuScene extends Phaser.Scene {
 
     // 存档入口
     const save = readSave();
+    if (import.meta.env.DEV) console.log('[menu]', save ? `continue layer=${save.layer}` : 'new game', location.origin);
     this.startBtn = this.makeButton(CFG.view.w / 2, 202, 200, 40, save ? `继续游戏（第${save.layer}层）` : '开始游戏', true, () => {
       if (save) restoreSave(save);
       else resetProgress();
