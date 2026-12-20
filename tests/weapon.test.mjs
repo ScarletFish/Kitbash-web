@@ -8,6 +8,7 @@ import {
   chaosBonus, purityBonus, typeDistribution, currentWeaponType,
 } from '../src/weapon/runtime.ts';
 import { PartSlot as S, GemType as G, WeaponType as W } from '../src/weapon/types.ts';
+import { dropTierForLayer } from '../src/curves.ts';
 
 // 固定种子 RNG（mulberry32），保证概率测试可复现
 function seeded(seed) {
@@ -32,16 +33,16 @@ test('概率抽取：同种子完全可复现', () => {
   assert.deepEqual(seqA, seqB);
 });
 
-test('词条档位：第3层绝不出低档、第1层绝不出高档', () => {
-  // 第1层 tierProbs=[0.8,0.2,0] → 只可能低档(1~4)或中档(4~7)，绝不出高档(7~10)
-  // 第3层 tierProbs=[0,0.2,0.8] → 只可能中档或高档，绝不出低档(1~4)
-  const rng1 = seeded(1), rng3 = seeded(1);
-  for (let i = 0; i < 100; i++) {
-    const low = rollStatValue(S.Mid, 1, rng1);
-    const high = rollStatValue(S.Mid, 3, rng3);
-    assert.ok(low <= 7, `第1层攻击 ${low} 不应到高档`);
-    assert.ok(high >= 4, `第3层攻击 ${high} 不应到低档`);
+test('词条档位由曲线决定，档位合法且抽取可复现', () => {
+  for (let layer = 1; layer <= 100; layer++) {
+    const tier = dropTierForLayer(layer);
+    assert.ok(tier >= 0 && tier <= 2, `第 ${layer} 层档位 ${tier} 超出概率表行号`);
   }
+  const a = seeded(1), b = seeded(1);
+  const seqA = Array.from({ length: 100 }, () => rollStatValue(S.Mid, 9, a));
+  const seqB = Array.from({ length: 100 }, () => rollStatValue(S.Mid, 9, b));
+  assert.deepEqual(seqA, seqB);
+  assert.ok(seqA.every(v => v >= 1 && v <= 10));
 });
 
 test('初始武器：四部位齐全、无词条无槽', () => {

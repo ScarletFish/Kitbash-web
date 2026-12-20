@@ -12,8 +12,8 @@
 
 | id | 编辑器显示名 | 含义 | 消费点 | 当前形状 |
 |---|---|---|---|---|
-| `techMax` | 技力上限 | 玩家技力上限 | `gameState`（玩家 `_maxEnergy`，经 `skills.ts` 再导出） | 1/2/3 层 20/40/60，100 层保持 60 |
-| `dropTier` | 掉落档位 | 掉落品质档位 | `catalog.ts`（`rollStatValue` 词条值档、`rollSocketCount` 槽数概率行） | 1/2/3 层 0/1/2，100 层保持 2 |
+| `techMax` | 技力上限 | 玩家技力上限 | `gameState`（玩家 `_maxEnergy`，经 `skills.ts` 再导出） | 线性 20/40/46/60（1/33/70/100 层） |
+| `dropTier` | 掉落档位 | 掉落品质档位 | `catalog.ts`（`rollStatValue` 词条值档、`rollSocketCount` 槽数概率行） | 线性 0/1/1/2（1/9/40/100 层） |
 | `enemyCount` | 每层敌人数 | 每层生成敌人数（Boss 层再乘 60%） | `enemyCountForWave` → `GameScene` | 平滑 7/16/30/48/62/70（1/10/25/50/75/100 层） |
 | `partBase` | 部件基础词条 | 商店部件词条基础值 | `shop.ts`（`statBase`，叠加随机后成词条值） | 5 起，线性到 100 层 203 |
 | `enemyHp` | 敌人血量倍率 | 敌人血量乘数 | `enemyStatsForLayer`（`Enemy` 构造时结算） | 平滑 1/3.5/9/22/32/42（1/10/25/50/75/100 层） |

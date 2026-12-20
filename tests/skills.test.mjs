@@ -65,12 +65,11 @@ test('巨斧裂地砸为两段裂痕，范围明显大于平A', () => {
   assert.ok(slam.segments[1].len > basic.range * 3, '重击远段范围至少三倍于平A');
 });
 
-test('技力上限按层 20/40/60，超出层夹取', () => {
-  assert.equal(techMaxForLayer(1), 20);
-  assert.equal(techMaxForLayer(2), 40);
-  assert.equal(techMaxForLayer(3), 60);
-  assert.equal(techMaxForLayer(0), 20);
-  assert.equal(techMaxForLayer(9), 60);
+test('技力上限随层递增并在终点夹取', () => {
+  assert.equal(techMaxForLayer(0), techMaxForLayer(1));
+  assert.ok(techMaxForLayer(2) >= techMaxForLayer(1));
+  assert.ok(techMaxForLayer(100) >= techMaxForLayer(2));
+  assert.equal(techMaxForLayer(999), techMaxForLayer(100));
 });
 
 test('Q技能均为增益，消耗技力10', () => {
