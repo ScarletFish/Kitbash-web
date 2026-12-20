@@ -721,7 +721,8 @@ export class OverlayUI extends Phaser.Scene {
         this.pick = null;
         weaponState.recalc();
       }
-    } else if (this.pick == null) {
+    } else if (this.pick == null || this.pick.kind === 'equipped') {
+      this.pick = null;
       if (inv.unsocketGem(slot, socket, target)) {
         // 碎料回收：拆下宝石返还金币
         const refund = relicState.mods.gemUnsocketGold;
