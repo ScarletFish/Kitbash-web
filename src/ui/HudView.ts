@@ -41,6 +41,8 @@ export interface HudView {
 export interface HudDrawParams {
   hp: number;
   maxHp: number;
+  /** 血偿护盾值，0 表示无护盾 */
+  shield: number;
   energy: number;
   maxEnergy: number;
   gold: number;
@@ -54,6 +56,9 @@ export interface HudDrawParams {
   qTotal: number;
   eRemaining: number;
   eTotal: number;
+  loadout: number;
+  swapRemaining: number;
+  swapTotal: number;
 }
 
 export function createHudView(): HudView {
@@ -73,6 +78,10 @@ export function createHudView(): HudView {
   let qCdText: Phaser.GameObjects.Text;
   let eCdText: Phaser.GameObjects.Text;
   let skillRing: Phaser.GameObjects.Graphics;
+  let loadoutRing: Phaser.GameObjects.Graphics;
+  let loadoutKeyA: Phaser.GameObjects.BitmapText;
+  let loadoutKeyB: Phaser.GameObjects.BitmapText;
+  let swapCdText: Phaser.GameObjects.Text;
   let ghostHp: number | undefined;
 
   let toast: Phaser.GameObjects.BitmapText | undefined;
@@ -114,10 +123,15 @@ export function createHudView(): HudView {
       eSkillText = pixelText(s, 40, 82, 'E', 16, hex(P.text)).setOrigin(0.5);
       qCdText = s.add.text(18, 93, '', { fontFamily: 'monospace', fontSize: '10px', color: hex(P.textBody) }).setOrigin(0.5, 0);
       eCdText = s.add.text(40, 93, '', { fontFamily: 'monospace', fontSize: '10px', color: hex(P.textBody) }).setOrigin(0.5, 0);
-      hud.add([hpText, energyText, goldText, layerText, weaponText, waveText, skillRing, qSkillText, eSkillText, qCdText, eCdText]);
+      loadoutRing = s.add.graphics();
+      loadoutKeyA = pixelText(s, 72, 82, '1', 16, hex(P.textDim)).setOrigin(0.5);
+      loadoutKeyB = pixelText(s, 98, 82, '2', 16, hex(P.textDim)).setOrigin(0.5);
+      swapCdText = s.add.text(85, 96, '', { fontFamily: 'monospace', fontSize: '10px', color: hex(P.textBody) }).setOrigin(0.5, 0);
+      hud.add([hpText, energyText, goldText, layerText, weaponText, waveText, skillRing, qSkillText, eSkillText, qCdText, eCdText,
+        loadoutRing, loadoutKeyA, loadoutKeyB, swapCdText]);
 
       const hint = pixelText(s, CFG.view.w / 2, CFG.view.h - 22,
-        '左键普攻  长按蓄力  Q/E 技能  Shift 翻滚  I 背包  B 商店  ESC 暂停', 16, hex(P.textDim)).setOrigin(0.5);
+        '左键普攻  长按蓄力  Q/E 技能  Shift 翻滚  1/2 换套装  I 背包  B 商店  ESC 暂停', 16, hex(P.textDim)).setOrigin(0.5);
       hud.add(hint);
     },
 
@@ -161,13 +175,13 @@ export function createHudView(): HudView {
       energyBar.lineStyle(1, 0xffffff, 0.14);
       energyBar.strokeRect(BAR_X, EN_Y, BAR_W, EN_H);
 
-      hpText.setText(`${Math.max(0, Math.ceil(p.hp))}/${p.maxHp}`)
+      hpText.setText(`${Math.max(0, Math.ceil(p.hp))}/${p.maxHp}${p.shield > 0 ? ` +${p.shield}` : ''}`)
         .setTint(tint(low ? 0xff9a94 : P.text));
       energyText.setText(`${Math.floor(p.energy)}/${p.maxEnergy}`).setTint(tint(P.energy));
       goldText.setText(`◆ ${p.gold}`).setTint(tint(P.gold));
 
       layerText.setText(`第 ${p.layer} 层`).setTint(tint(P.accent));
-      weaponText.setText(['骑士剑', '长枪', '巨斧'][p.weaponType]);
+      weaponText.setText(`${['骑士剑', '长枪', '巨斧'][p.weaponType]} · ${p.loadout === 0 ? 'A' : 'B'}`);
 
       const alive = p.enemies.filter(e => !e.isDead).length;
       waveText.setText(p.portalActive ? '已清场' : `敌人 ${alive + p.enemiesToSpawn}`)
@@ -196,6 +210,20 @@ export function createHudView(): HudView {
       skillRing.clear();
       drawSkill(18, p.qRemaining, p.qTotal, qSkillText, qCdText);
       drawSkill(40, p.eRemaining, p.eTotal, eSkillText, eCdText);
+
+      loadoutRing.clear();
+      const drawLoadoutKey = (x: number, index: number, label: Phaser.GameObjects.BitmapText) => {
+        const active = p.loadout === index;
+        loadoutRing.fillStyle(0x000000, 0.6);
+        loadoutRing.fillCircle(x, 82, 10);
+        loadoutRing.lineStyle(2, active ? P.accent : 0xffffff, active ? 0.95 : 0.18);
+        loadoutRing.strokeCircle(x, 82, 10);
+        label.setTint(tint(active ? P.accent : (p.swapRemaining > 0 ? P.textDim : P.textBody)));
+      };
+      drawLoadoutKey(72, 0, loadoutKeyA);
+      drawLoadoutKey(98, 1, loadoutKeyB);
+      swapCdText.setText(p.swapRemaining > 0 ? `${(p.swapRemaining / 1000).toFixed(1)}` : '')
+        .setColor(hex(P.textDim));
     },
 
     setCharge(charging, ratio, playerX, playerY, heavyName) {

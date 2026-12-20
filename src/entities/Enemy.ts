@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { CFG, EnemyKind, type MinionSpec } from '../config';
+import { enemyStatsForLayer } from '../enemyStats';
 import { addEnemyGlow } from '../fx/RoomLights';
 
 // 敌人：三种小怪 + Boss，各有特征化前摇提示
@@ -11,6 +12,7 @@ export class Enemy {
   hp: number;
   maxHp: number;
   damage: number;
+  private speed: number;
 
   private nextAtk = 0;
   private windupUntil = 0;
@@ -26,10 +28,11 @@ export class Enemy {
   onDeath?: (e: Enemy) => void;
   onSlamHit?: (x: number, y: number, radius: number, dmg: number) => void;
 
-  constructor(scene: Phaser.Scene, x: number, y: number, kind: EnemyKind | 'boss') {
+  constructor(scene: Phaser.Scene, x: number, y: number, kind: EnemyKind | 'boss', layer: number) {
     this.scene = scene;
     this.kind = kind;
     const spec = kind === 'boss' ? CFG.boss : CFG.enemies[kind as EnemyKind];
+    const stats = enemyStatsForLayer(kind, layer);
 
     // 用外部帧（fallback 单图在 textures.ts 里）
     const texBase = kind === 'boss' ? 'boss_idle_0' : `enemy_${kind}_idle_0`;
@@ -48,8 +51,9 @@ export class Enemy {
     const idleAnim = kind === 'boss' ? 'boss_idle' : `enemy_${kind}_idle`;
     if (scene.anims.exists(idleAnim)) this.sprite.play(idleAnim);
 
-    this.maxHp = this.hp = spec.hp;
-    this.damage = spec.damage;
+    this.maxHp = this.hp = stats.hp;
+    this.damage = stats.damage;
+    this.speed = stats.speed;
     this.nextAtk = scene.time.now + 600 + Math.random() * 800;
     this.telegraph = scene.add.graphics().setDepth(14);
     this.hpBar = scene.add.graphics().setDepth(16);
@@ -104,16 +108,16 @@ export class Enemy {
     // 靠近玩家 / 保持在射程
     if (this.kind === 'melee' || this.kind === 'boss') {
       if (dist > (this.isBoss ? 40 : 20)) {
-        this.body.setVelocity(Math.cos(angle) * spec.speed, Math.sin(angle) * spec.speed);
+        this.body.setVelocity(Math.cos(angle) * this.speed, Math.sin(angle) * this.speed);
       } else {
         this.body.setVelocity(0, 0);
       }
     } else if (this.kind === 'archer') {
-      if (dist > 150) this.body.setVelocity(Math.cos(angle) * spec.speed, Math.sin(angle) * spec.speed);
-      else if (dist < 90) this.body.setVelocity(-Math.cos(angle) * spec.speed, -Math.sin(angle) * spec.speed);
+      if (dist > 150) this.body.setVelocity(Math.cos(angle) * this.speed, Math.sin(angle) * this.speed);
+      else if (dist < 90) this.body.setVelocity(-Math.cos(angle) * this.speed, -Math.sin(angle) * this.speed);
       else this.body.setVelocity(0, 0);
     } else if (this.kind === 'bomber') {
-      if (dist > 70) this.body.setVelocity(Math.cos(angle) * spec.speed, Math.sin(angle) * spec.speed);
+      if (dist > 70) this.body.setVelocity(Math.cos(angle) * this.speed, Math.sin(angle) * this.speed);
       else this.body.setVelocity(0, 0);
     }
 

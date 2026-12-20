@@ -1,14 +1,22 @@
 import { gameState } from './gameState';
 import { weaponState } from './weapon/state';
-import { PART_BAG_SIZE, GEM_BAG_SIZE } from './weapon/inventoryModel';
+import { PART_BAG_SIZE, GEM_BAG_SIZE, LOADOUT_COUNT } from './weapon/inventoryModel';
+import { makeInitialWeapon } from './weapon/catalog';
 import { type PartInstance, type GemType, WeaponType, PartSlot, GemType as GemEnum } from './weapon/types';
+import { relicState } from './relic/state';
+import { RelicId, type PlacedRelic } from './relic/types';
+import { fitsShape, relicDef } from './relic/catalog';
+import { cellsOf, withinBoard } from './relic/board';
 
 export const SAVE_KEY = 'kitbash.save.v1';
-const SAVE_VERSION = 1;
+const SAVE_VERSION = 3;
+const LOADOUT_VERSION = 2;
+const LEGACY_VERSION = 1;
 
 export interface WeaponSave {
   starterGiven: boolean;
-  equipped: PartInstance[];
+  loadouts: (PartInstance | null)[][];
+  activeLoadout: number;
   parts: (PartInstance | null)[];
   gems: (GemType | null)[];
 }
@@ -24,6 +32,9 @@ export interface SaveData {
   kills: number;
   cleared: boolean;
   weapon: WeaponSave;
+  relics: PlacedRelic[];
+  /** 已获得但未放置的遗物 */
+  relicStash: RelicId[];
 }
 
 let roomCleared = false;
@@ -69,6 +80,48 @@ function parsePart(value: unknown): PartInstance {
   };
 }
 
+function validPlacedRelic(value: unknown): value is PlacedRelic {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as Record<string, unknown>;
+  if (!isInt(r.id) || r.id < RelicId.FullBoardResonance || r.id > RelicId.BloodPayment) return false;
+  if (!isInt(r.x) || !isInt(r.y) || !isInt(r.w) || !isInt(r.h)) return false;
+  const x = r.x as number, y = r.y as number, w = r.w as number, h = r.h as number;
+  if (!withinBoard(x, y, w, h)) return false;
+  return fitsShape(relicDef(r.id as RelicId), w, h);
+}
+
+/** 校验并克隆板材；坐标越界、形状不符、互相重叠都视为坏档 */
+function parseRelics(raw: unknown): PlacedRelic[] | null {
+  if (!Array.isArray(raw) || !raw.every(validPlacedRelic)) return null;
+  const used = new Set<string>();
+  const relics: PlacedRelic[] = [];
+  for (const r of raw as PlacedRelic[]) {
+    for (const c of cellsOf(r)) {
+      const key = `${c.x},${c.y}`;
+      if (used.has(key)) return null;
+      used.add(key);
+    }
+    relics.push({ id: r.id, x: r.x, y: r.y, w: r.w, h: r.h });
+  }
+  return relics;
+}
+
+/** 校验待放置栏：未知 id、重复、与已放置遗物冲突都视为坏档 */
+function parseRelicStash(raw: unknown, placed: readonly PlacedRelic[]): RelicId[] | null {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) return null;
+  const placedIds = new Set(placed.map(r => r.id));
+  const seen = new Set<number>();
+  const stash: RelicId[] = [];
+  for (const value of raw) {
+    if (!isInt(value) || value < RelicId.FullBoardResonance || value > RelicId.BloodPayment) return null;
+    if (seen.has(value) || placedIds.has(value)) return null;
+    seen.add(value);
+    stash.push(value as RelicId);
+  }
+  return stash;
+}
+
 export function captureSave(): SaveData {
   return {
     version: SAVE_VERSION,
@@ -82,10 +135,13 @@ export function captureSave(): SaveData {
     cleared: roomCleared,
     weapon: {
       starterGiven: weaponState.starterGiven,
-      equipped: weaponState.inv.equipped.map(clonePart),
+      loadouts: weaponState.inv.loadouts.map(set => set.map(p => p ? clonePart(p) : null)),
+      activeLoadout: weaponState.inv.activeLoadout,
       parts: weaponState.inv.parts.map(p => p ? clonePart(p) : null),
       gems: weaponState.inv.gems.slice(),
     },
+    relics: relicState.placed.map(r => ({ ...r })),
+    relicStash: relicState.stash.slice(),
   };
 }
 
@@ -93,7 +149,9 @@ export function parseSave(raw: string | null): SaveData | null {
   if (!raw) return null;
   try {
     const data = JSON.parse(raw) as Record<string, unknown>;
-    if (!data || typeof data !== 'object' || data.version !== SAVE_VERSION) return null;
+    if (!data || typeof data !== 'object') return null;
+    if (data.version !== LEGACY_VERSION && data.version !== LOADOUT_VERSION && data.version !== SAVE_VERSION) return null;
+    const version = data.version as number;
     if (!isInt(data.layer) || data.layer < 1 || data.layer > 999) return null;
     if (!isFiniteNum(data.hp) || data.hp < 0) return null;
     if (!isFiniteNum(data.maxHp) || data.maxHp <= 0) return null;
@@ -105,11 +163,43 @@ export function parseSave(raw: string | null): SaveData | null {
     const w = data.weapon as Record<string, unknown> | null;
     if (!w || typeof w !== 'object') return null;
     if (typeof w.starterGiven !== 'boolean') return null;
-    const { equipped, parts, gems } = w;
-    if (!Array.isArray(equipped) || equipped.length !== 4 || !equipped.every(validPart)) return null;
+    const { parts, gems } = w;
     if (!Array.isArray(parts) || parts.length > PART_BAG_SIZE || !parts.every(p => p === null || validPart(p))) return null;
     if (!Array.isArray(gems) || gems.length > GEM_BAG_SIZE
       || !gems.every(g => g === null || (isInt(g) && g >= GemEnum.Attack && g <= GemEnum.Purity))) return null;
+
+    // v1 只有单套装备，迁移为「套装 A = 原装备，套装 B = 初始长枪」
+    let loadouts: (PartInstance | null)[][];
+    let activeLoadout = 0;
+    if (version === LEGACY_VERSION) {
+      const equipped = w.equipped;
+      if (!Array.isArray(equipped) || equipped.length !== 4 || !equipped.every(validPart)) return null;
+      loadouts = [equipped.map(parsePart), makeInitialWeapon(WeaponType.Spear)];
+    } else {
+      const rawSets = w.loadouts;
+      if (!Array.isArray(rawSets) || rawSets.length !== LOADOUT_COUNT) return null;
+      const validSet = (set: unknown) =>
+        Array.isArray(set) && set.length === 4 && set.every(p => p === null || validPart(p));
+      if (!rawSets.every(validSet)) return null;
+      loadouts = (rawSets as (PartInstance | null)[][]).map(set => set.map(p => p == null ? null : parsePart(p)));
+      if (!isInt(w.activeLoadout) || w.activeLoadout < 0 || w.activeLoadout >= LOADOUT_COUNT) return null;
+      activeLoadout = w.activeLoadout;
+    }
+
+    // 生效套装必须四部位齐全
+    if (!loadouts[activeLoadout].every(p => p != null)) return null;
+
+    // v1 / v2 没有遗物板材，迁移为空板；v3 起完整校验
+    let relics: PlacedRelic[] = [];
+    let relicStash: RelicId[] = [];
+    if (version >= SAVE_VERSION) {
+      const parsedRelics = parseRelics(data.relics);
+      if (!parsedRelics) return null;
+      relics = parsedRelics;
+      const parsedStash = parseRelicStash(data.relicStash, relics);
+      if (!parsedStash) return null;
+      relicStash = parsedStash;
+    }
 
     return {
       version: SAVE_VERSION,
@@ -123,10 +213,13 @@ export function parseSave(raw: string | null): SaveData | null {
       cleared: typeof data.cleared === 'boolean' ? data.cleared : false,
       weapon: {
         starterGiven: w.starterGiven,
-        equipped: equipped.map(parsePart),
+        loadouts,
+        activeLoadout,
         parts: Array.from({ length: PART_BAG_SIZE }, (_, i) => parts[i] == null ? null : parsePart(parts[i])),
         gems: Array.from({ length: GEM_BAG_SIZE }, (_, i) => gems[i] == null ? null : gems[i] as GemType),
       },
+      relics,
+      relicStash,
     };
   } catch {
     return null;
@@ -202,6 +295,7 @@ export function setRoomCleared(value: boolean): void {
 export function restoreSave(data: SaveData): void {
   saveLog('restore:', `layer=${data.layer} cleared=${data.cleared}`);
   roomCleared = data.cleared;
+  relicState.restore(data.relics, data.relicStash);
   weaponState.restore(data.weapon);
   gameState.restore(data);
 }

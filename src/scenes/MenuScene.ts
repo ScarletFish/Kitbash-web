@@ -134,7 +134,7 @@ export class MenuScene extends Phaser.Scene {
       this.time.delayedCall(0, () => this.scene.start('help'));
       return;
     }
-    if (target !== 'game' && target !== 'pause' && !params.get('ui')) return;
+    if (target !== 'game' && target !== 'pause' && target !== 'relic' && !params.get('ui')) return;
 
     const save = params.get('save') === '1' ? readSave() : null;
     if (save) restoreSave(save);

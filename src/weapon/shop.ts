@@ -57,9 +57,9 @@ export function partSellValue(part: PartInstance): number {
   return base + stat + sockets + gems;
 }
 
-/** 刷新费用：首刷 4 金，每刷一次 +2 */
-export function refreshCost(times: number): number {
-  return 4 + Math.max(0, times) * 2;
+/** 刷新费用：首刷 4 金，每刷一次 +2；遗物可下调，最低 1 金 */
+export function refreshCost(times: number, delta = 0): number {
+  return Math.max(1, 4 + Math.max(0, times) * 2 + delta);
 }
 
 /** 商品池：宝石色为语义色，不随主题变 */

@@ -30,6 +30,12 @@ test('刷新费用递增：首刷 4，每次 +2', () => {
   assert.equal(refreshCost(3), 10);
 });
 
+test('金匠遗物下调刷新费，最低 1 金', () => {
+  assert.equal(refreshCost(0, -1), 3);
+  assert.equal(refreshCost(3, -1), 9);
+  assert.equal(refreshCost(5, -20), 1);
+});
+
 test('刷新商品：数量正确、不重复、可注入 rng', () => {
   const goods = rollGoods(4, () => 0);
   assert.equal(goods.length, 4);

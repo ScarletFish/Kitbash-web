@@ -22,6 +22,8 @@ const shots = [
   { name: 'help', query: 'scene=help' },
   { name: 'game-layer-3', query: 'scene=game&layer=3' },
   { name: 'inventory', query: 'scene=game&layer=3&ui=inventory' },
+  { name: 'inventory-relic', query: 'scene=game&layer=3&ui=inventory&tab=relic' },
+  { name: 'relic-reward', query: 'scene=relic&layer=3' },
   { name: 'shop', query: 'scene=game&layer=3&ui=shop' },
   { name: 'pause', query: 'scene=pause&layer=3' },
 ].filter(s => !only.length || only.includes(s.name));

@@ -20,7 +20,7 @@
 | 引擎 | Phaser 4.3.0 | Arcade 物理 / Scene 管理 / 输入系统 / 动画 |
 | UI | Phaser Graphics 自绘 | HUD、背包、商店全部命令式绘制，布局完全可控 |
 | 构建 | Vite 6 + TypeScript | HMR 即时刷新，`tsc --noEmit` 类型校验 |
-| 测试 | tsx + node:test | 46 项纯逻辑 mock 测试，无需浏览器即可跑 |
+| 测试 | tsx + node:test | 纯逻辑 mock 测试，无需浏览器即可跑 |
 | 美术 | 外部素材 + 程序化 fallback | 武器 PNG 自绘，场景/敌人用 0x72 DungeonTilesetII v1.7（CC0），程序化纹理作兜底 |
 
 
@@ -38,6 +38,7 @@
 | Boss | 每 3 层登场，砸地 + 环形弹幕交替 |
 | 掉落 | 金币/药水/部件/宝石，地面磁吸；炼金宝石加金币、吸血宝石回血 |
 | 层推进 | 清场开传送门，敌人规模随层数增长 |
+| 换装 | 两套装备（初始骑士剑 / 长枪），`1` / `2` 战斗中直切，4 秒冷却，冷却与招式按套装独立 |
 | 存档 | 状态变化自动写入 localStorage；主菜单「继续游戏」恢复完整进度，「重新开始」清档重开 |
 
 ### 武器系统交互
@@ -54,17 +55,21 @@ npm install
 npm run dev      # http://localhost:5173
 npm run build    # tsc 校验 + vite 生产构建
 npm run preview  # 预览构建产物
-npm test         # 50 项纯逻辑测试
+npm test         # 跑纯逻辑测试
 npm run shot     # 自动开服务，批量截取游戏各界面到 screenshots/
 ```
+
+Windows 可直接双击 `start.bat`：固定使用 5173 端口，已有服务则复用，并在命令行打印编辑器与游戏地址（不自动打开浏览器）。
 
 ### 截图脚本
 
 `npm run shot` 用系统 Edge 无头模式打开游戏的深链参数并批量截图，无需额外安装浏览器依赖。
 
-- 默认输出：`screenshots/auto/` 下的 `menu.png`、`help.png`、`game-layer-3.png`、`inventory.png`、`shop.png`、`pause.png`
+截图只用于检查布局：对齐、换行、溢出、遮挡、字体缺字这类单测覆盖不到的问题。功能与逻辑正确性一律用纯逻辑单测验证，不靠截图或浏览器点按。
+
+- 默认输出：`screenshots/auto/` 下的 `menu.png`、`help.png`、`game-layer-3.png`、`inventory.png`、`inventory-relic.png`、`relic-reward.png`、`shop.png`、`pause.png`
 - 可用参数：`--only=menu,shop`（只截指定界面）、`--out=目录`、`--wait=4500`（每页虚拟时间 ms）、`--url=http://...`（用已有服务）、`--port=4173`
-- 深链参数：`?scene=menu|help|game|pause`、`?layer=5`、`?ui=inventory|shop`；加 `&save=1` 可从存档恢复后截图
+- 深链参数：`?scene=menu|help|game|pause|relic`、`?layer=5`、`?ui=inventory|shop`、`&tab=relic`（打开遗物页签）；加 `&save=1` 可从存档恢复后截图
 
 ```bash
 npm run shot -- --only=inventory,shop
@@ -80,7 +85,8 @@ npm run shot -- --only=inventory,shop
 | Q | Q 技能（增益类，HUD 显示冷却进度） |
 | E | E 技能（伤害类，HUD 显示冷却进度） |
 | Shift | 翻滚（2 次充能，1 秒回满） |
-| I | 武器界面（部件包 + 宝石包 + 招式预览） |
+| 1 / 2 | 切换套装 A / B（4 秒冷却） |
+| I | 武器界面（部件包 + 宝石包 + 两套装备页签 + 招式预览） |
 | B | 商店 |
 | ESC | 关闭面板 |
 
@@ -95,5 +101,8 @@ npm run shot -- --only=inventory,shop
 ## 文档
 
 - [架构说明](docs/ARCHITECTURE.md) — 目录结构、模块职责、状态流
+- [成长曲线设计](docs/CURVES.md) — 曲线清单（含敌人属性）、调参方式与可视化编辑器
+- [遗物系统设计](docs/RELIC.md) — 拼板规则、遗物清单、结算与落点
+- [换装与套装设计](docs/LOADOUT.md) — 两套切换、冷却归属、血量与存档
 - [提交规范](docs/COMMIT_CONVENTION.md)
 - [注释约定](docs/COMMENTS.md)

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="data:," />
+  <title>Kitbash Web — 曲线编辑器</title>
+  <style>
+    :root {
+      --bg: #f5f6f8;
+      --surface: #ffffff;
+      --border: #d8dce3;
+      --text: #1f2937;
+      --muted: #6b7280;
+      --accent: #475569;
+      --accent-hover: #334155;
+      --soft: #eef1f5;
+      --err: #b42318;
+      --warn: #8a5a00;
+      --ok: #3f6212;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    #topbar { display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--border); background: var(--surface); }
+    #topbar h1 { font-size: 15px; font-weight: 600; }
+    .file-path { color: var(--muted); font-size: 12px; font-weight: 400; margin-left: 4px; font-family: inherit; }
+    .status { font-size: 12px; color: var(--muted); }
+    .status.dirty { color: var(--warn); }
+    .status.ok { color: var(--ok); }
+    .spacer { flex: 1; }
+    button {
+      background: var(--surface); color: var(--text); border: 1px solid var(--border);
+      padding: 6px 14px; cursor: pointer; font-family: inherit; font-size: 13px; border-radius: 5px;
+    }
+    button:hover:not(:disabled) { background: var(--soft); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    #btn-save { background: var(--accent); border-color: var(--accent); color: #fff; }
+    #btn-save:hover:not(:disabled) { background: var(--accent-hover); }
+    main { flex: 1; display: grid; grid-template-columns: 240px 1fr; min-height: 0; }
+    #curve-list { border-right: 1px solid var(--border); padding: 10px; overflow: auto; background: #fafbfc; }
+    .curve-item { padding: 9px 11px; border: 1px solid transparent; border-radius: 5px; cursor: pointer; margin-bottom: 4px; }
+    .curve-item:hover { background: var(--soft); }
+    .curve-item.active { background: #e9edf2; border-color: #b8c1cc; }
+    .curve-item.missing { opacity: 0.55; }
+    .curve-item .name { font-weight: 600; }
+    .curve-item .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    #editor-pane { padding: 16px 20px; overflow: auto; }
+    #curve-title { font-size: 16px; font-weight: 600; margin-bottom: 10px; }
+    .note { background: #f7f4ec; border: 1px solid #e3d6b8; color: #7a5a17; padding: 9px 12px; border-radius: 5px; margin-bottom: 12px; font-size: 13px; }
+    .note.missing { background: #f1f4f8; border-color: #cfd8e3; color: #52657d; }
+    #curve-controls { display: flex; gap: 24px; align-items: center; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+    #curve-controls input[type=number], td input {
+      background: var(--surface); border: 1px solid var(--border); color: var(--text);
+      padding: 4px 7px; font-family: inherit; font-size: 13px; border-radius: 4px;
+    }
+    #curve-controls input[type=number] { width: 80px; }
+    #plot-wrap { border: 1px solid var(--border); background: var(--surface); border-radius: 5px; overflow: auto; }
+    svg { display: block; cursor: crosshair; }
+    svg text { font-family: inherit; }
+    svg .pt { cursor: grab; }
+    #readout-row { display: flex; gap: 14px; align-items: center; margin: 12px 0; }
+    #readout-row input[type=range] { flex: 1; accent-color: var(--accent); }
+    #readout { color: var(--accent); min-width: 130px; font-variant-numeric: tabular-nums; }
+    #points-block h2 { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+    .hint { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+    table { border-collapse: collapse; width: 100%; max-width: 640px; }
+    th, td { border: 1px solid var(--border); padding: 5px 9px; font-size: 13px; text-align: left; }
+    th { color: var(--muted); font-weight: 500; background: #f8f9fb; }
+    td input { width: 70px; }
+    td button { padding: 3px 10px; }
+    #validation-panel { margin-top: 14px; }
+    #validation-panel .err { color: var(--err); font-size: 13px; padding: 2px 0; }
+    #validation-panel .warn { color: var(--warn); font-size: 13px; padding: 2px 0; }
+    #validation-panel .ok-msg { color: var(--ok); font-size: 13px; }
+    #toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: #1f2937; border: 1px solid #111827; color: #fff;
+      padding: 9px 18px; border-radius: 5px; font-size: 13px; z-index: 10;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.18);
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header id="topbar">
+    <h1>难度曲线编辑器 <span class="file-path">src/data/curves.json</span></h1>
+    <span id="status" class="status">加载中…</span>
+    <span class="spacer"></span>
+    <button id="btn-reload" type="button">重新加载</button>
+    <button id="btn-copy" type="button">复制 JSON</button>
+    <button id="btn-save" type="button" disabled>保存</button>
+  </header>
+  <main>
+    <nav id="curve-list"></nav>
+    <section id="editor-pane">
+      <div id="missing-note" class="note hidden"></div>
+      <h2 id="curve-title"></h2>
+      <div id="curve-controls">
+        <label>插值 <span id="interp-radios"></span></label>
+        <label>视图范围 <input id="view-max" type="number" min="1" max="999" step="1" /> 层</label>
+      </div>
+      <div id="plot-wrap"></div>
+      <div id="readout-row">
+        <input id="layer-slider" type="range" min="1" max="100" value="1" />
+        <span id="readout">—</span>
+      </div>
+      <div id="points-block">
+        <h2>关键帧</h2>
+        <p class="hint">拖圆点改 x/y（x 吸附整数，末帧超出视图自动扩展）；双击图面插入关键帧；右键圆点删除</p>
+        <table id="points-table"></table>
+      </div>
+      <div id="validation-panel" class="hidden"></div>
+    </section>
+  </main>
+  <div id="toast" class="hidden"></div>
+  <script type="module" src="./curves-editor.ts"></script>
+</body>
+</html>

@@ -19,6 +19,7 @@ export const CFG = {
     attackArc: 1.15,     // 扇形弧度
     attackDamage: 6,
     hitInvuln: 600,
+    swapCd: 4000,        // 套装切换冷却 ms
   },
 
   enemies: {

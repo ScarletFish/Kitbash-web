@@ -3,6 +3,11 @@ import { CFG } from '../config';
 import { gameState } from '../gameState';
 import { weaponState } from '../weapon/state';
 import { getBasic, getHeavy, getQ, getE, MoveKind, type MoveDef, type BuffDef } from '../weapon/skills';
+import { loadoutKeyTarget, remainingMs, skillReady, skillRemaining } from '../weapon/loadout';
+import { typeDistribution } from '../weapon/runtime';
+import { relicState } from '../relic/state';
+import { RuleFlag } from '../relic/types';
+import { absorbShield, overflowToShield, shouldDeathSave } from '../relic/effects';
 import { WeaponView } from '../weapon/weaponView';
 
 // 玩家：加速度移动 + 鼠标朝向 + 三武器招式（普攻/蓄力重击/Q/E）+ 翻滚无敌帧
@@ -26,15 +31,19 @@ export class Player {
   private layer: number;
   private dodgeCharges = 2;
   private dodgeRechargeAt = 0;
-  private lastAttack = 0;
-  private lastHeavy = 0;
-  private lastQ = -99999;
-  private lastE = -99999;
+  // 冷却按套装索引独立计时
+  private lastAttack = [0, 0];
+  private lastHeavy = [0, 0];
+  private lastQ = [-99999, -99999];
+  private lastE = [-99999, -99999];
   private dodgeUntil = 0;
   private invulnUntil = 0;
   private attackHeld = false;    // 左键/空格按住状态
   private chargeSince = 0;       // 按下时刻（蓄力计时起点）
   private swingIndex = 0;        // 单击方向左右交替
+  private deathSaveUsed = false; // 替身：每层仅生效一次
+  /** 血偿护盾（不跨层/不存档） */
+  shield = 0;
   isCharging = false;
   chargeRatio = 0;
   facing = 0;
@@ -44,12 +53,15 @@ export class Player {
   private unsubWeapon?: () => void;
 
   // 招式执行回调（由 GameScene 实现命中判定与特效）
-  onAttack?: (move: MoveDef, x: number, y: number, angle: number, dmgMult: number, heavy: boolean) => void;
+  onAttack?: (move: MoveDef, x: number, y: number, angle: number, dmgMult: number, heavy: boolean, rangeMult: number) => void;
   onSkillQ?: (def: BuffDef, x: number, y: number) => void;
   onSkillE?: (def: MoveDef, x: number, y: number, angle: number, targetX: number, targetY: number, dmgMult: number) => void;
   onDodge?: () => void;
   onDeath?: () => void;
   onChargeChange?: (charging: boolean, ratio: number) => void;
+  onLoadoutSwap?: (index: number) => void;
+  onSwapBlocked?: (msg: string) => void;
+  onDeathSave?: () => void;
 
   constructor(scene: Phaser.Scene, x: number, y: number, layer = 1) {
     this.scene = scene;
@@ -72,6 +84,8 @@ export class Player {
       UP: kb.addKey('UP'), DOWN: kb.addKey('DOWN'), LEFT: kb.addKey('LEFT'), RIGHT: kb.addKey('RIGHT'),
       SHIFT: kb.addKey('SHIFT'), SPACE: kb.addKey('SPACE'),
       Q: kb.addKey('Q'), E: kb.addKey('E'),
+      ONE: kb.addKey(Phaser.Input.Keyboard.KeyCodes.ONE),
+      TWO: kb.addKey(Phaser.Input.Keyboard.KeyCodes.TWO),
     };
     this.unsubWeapon = weaponState.subscribe(() => this.refreshStats());
   }
@@ -85,6 +99,8 @@ export class Player {
   get attackSpeedPercent(): number {
     let p = 100 + weaponState.stats.bonusAttackSpeedPercent;
     if (this.scene.time.now < weaponState.aspdBuffUntil) p += 40;
+    // 连锁换装：换装后短时攻速加成
+    if (this.scene.time.now < weaponState.swapAspdUntil) p += relicState.mods.swapAspdPercent;
     return p;
   }
 
@@ -168,6 +184,9 @@ export class Player {
       this.onDodge?.();
     }
 
+    // 套装切换：1 / 2 直切，冷却中拒绝
+    this.trySwap(time);
+
     const w = weaponState.weaponType;
 
     // Q 技能：增益类
@@ -196,7 +215,7 @@ export class Player {
       if (this.isCharging) {
         this.isCharging = false;
         this.onChargeChange?.(false, 0);
-        if (time > this.lastHeavy + 300) {
+        if (time > this.lastHeavy[weaponState.loadoutIndex] + 300) {
           const mult = w === 0 ? 1.5 + this.chargeRatio : 1.5 + this.chargeRatio * 0.5;
           this.tryHeavy(time, w, mult);
         }
@@ -213,6 +232,31 @@ export class Player {
     this.sprite.setAlpha(this.isInvulnerable ? (Math.floor(time / 60) % 2 ? 0.4 : 1) : 1);
   }
 
+  /** 切换套装：成功后打断蓄力，冷却或套装不完整时给出提示 */
+  private trySwap(time: number) {
+    const k = this.keys;
+    const target = loadoutKeyTarget(
+      Phaser.Input.Keyboard.JustDown(k.ONE),
+      Phaser.Input.Keyboard.JustDown(k.TWO),
+    );
+    if (target < 0 || this.isDead) return;
+
+    const result = weaponState.swapLoadout(target, time, CFG.player.swapCd);
+    if (result === 'cooldown') { this.onSwapBlocked?.('切换冷却中'); return; }
+    if (result === 'incomplete') { this.onSwapBlocked?.('套装未凑齐四部位'); return; }
+    if (result !== 'ok') return;
+
+    // 打断蓄力，但不因换装额外触发一次普攻
+    const heldNow = this.scene.input.activePointer.leftButtonDown() || k.SPACE.isDown;
+    this.attackHeld = heldNow;
+    this.chargeSince = time;
+    if (this.isCharging) {
+      this.isCharging = false;
+      this.onChargeChange?.(false, 0);
+    }
+    this.onLoadoutSwap?.(target);
+  }
+
   /** 原项目命中回技力：普攻每目标 +1，重击 +2，击杀 +5 */
   gainTech(amount: number) {
     gameState.gainTech(amount);
@@ -220,10 +264,11 @@ export class Player {
 
   private tryBasic(time: number, w: number) {
     const basic = getBasic(w as 0);
-    if (time < this.lastAttack + this.effectiveCd(basic.cd)) return;
-    this.lastAttack = time;
+    const i = weaponState.loadoutIndex;
+    if (!skillReady(this.lastAttack, i, this.effectiveCd(basic.cd), time)) return;
+    this.lastAttack[i] = time;
     this.playMoveVisual(basic, w, this.swingIndex++);
-    this.onAttack?.(basic, this.x, this.y, this.facing, this.dmgMultiplier(), false);
+    this.onAttack?.(basic, this.x, this.y, this.facing, this.dmgMultiplier(), false, 1);
   }
 
   private dmgMultiplier(): number {
@@ -232,9 +277,12 @@ export class Player {
 
   private tryHeavy(time: number, w: number, chargeMult: number) {
     const heavy = getHeavy(w as 0);
-    this.lastHeavy = time;
+    this.lastHeavy[weaponState.loadoutIndex] = time;
+    // 蓄势：蓄力每满 0.5 秒，重击范围 +8%
+    const steps = Math.max(0, Math.floor((time - this.chargeSince) / 500));
+    const rangeMult = 1 + steps * relicState.mods.chargeRangeStepPercent / 100;
     this.playMoveVisual(heavy, w);
-    this.onAttack?.(heavy, this.x, this.y, this.facing, this.dmgMultiplier() * chargeMult, true);
+    this.onAttack?.(heavy, this.x, this.y, this.facing, this.dmgMultiplier() * chargeMult, true, rangeMult);
   }
 
   /** 招式动作：枪与剑气突刺用前后位移，其余用扇形挥砍 */
@@ -261,8 +309,11 @@ export class Player {
 
   private tryCastQ(time: number, w: number) {
     const q = getQ(w as 0);
-    if (time < this.lastQ + q.cd || !gameState.spendTech(q.techCost)) return;
-    this.lastQ = time;
+    const i = weaponState.loadoutIndex;
+    const cd = q.cd * relicState.mods.cooldownMul;
+    const cost = Math.max(0, Math.ceil(q.techCost * relicState.mods.techCostMulQ));
+    if (!skillReady(this.lastQ, i, cd, time) || !gameState.spendTech(cost)) return;
+    this.lastQ[i] = time;
     const until = time + q.duration;
     if (q.buff === 'damage') weaponState.damageBuffUntil = until;
     else if (q.buff === 'aspd') weaponState.aspdBuffUntil = until;
@@ -272,10 +323,17 @@ export class Player {
 
   private tryCastE(time: number, w: number, world: Phaser.Math.Vector2) {
     const e = getE(w as 0);
+    const i = weaponState.loadoutIndex;
+    const cd = e.cd * relicState.mods.cooldownMul;
     // 原项目：剑在战意增伤期间 E 消耗降为 5
-    const cost = w === 0 && time < weaponState.damageBuffUntil ? 5 : e.techCost;
-    if (time < this.lastE + e.cd || !gameState.spendTech(cost)) return;
-    this.lastE = time;
+    const base = w === 0 && time < weaponState.damageBuffUntil ? 5 : e.techCost;
+    // 满盘共振：四部位类型全不同时 E 技力 −50%
+    const fullSet = relicState.mods.rules.has(RuleFlag.FullSetResonance)
+      && typeDistribution(weaponState.inv.equipped).size === 4;
+    const costMul = relicState.mods.techCostMulE * (fullSet ? 0.5 : 1);
+    const cost = Math.max(0, Math.ceil(base * costMul));
+    if (!skillReady(this.lastE, i, cd, time) || !gameState.spendTech(cost)) return;
+    this.lastE[i] = time;
     if (w === 1) {
       // 金身无敌
       weaponState.holyStanceUntil = time + 5000;
@@ -284,25 +342,48 @@ export class Player {
   }
 
   cooldownInfo() {
-    const qCd = getQ(weaponState.weaponType).cd;
-    const eCd = getE(weaponState.weaponType).cd;
+    const i = weaponState.loadoutIndex;
+    const qCd = getQ(weaponState.weaponType).cd * relicState.mods.cooldownMul;
+    const eCd = getE(weaponState.weaponType).cd * relicState.mods.cooldownMul;
     const now = this.scene.time.now;
     return {
-      qRemaining: Math.max(0, qCd - (now - this.lastQ)),
+      qRemaining: skillRemaining(this.lastQ, i, qCd, now),
       qTotal: qCd,
-      eRemaining: Math.max(0, eCd - (now - this.lastE)),
+      eRemaining: skillRemaining(this.lastE, i, eCd, now),
       eTotal: eCd,
+      swapRemaining: remainingMs(weaponState.swapCdUntil, now),
+      swapTotal: CFG.player.swapCd,
     };
   }
 
   takeDamage(dmg: number) {
     if (this.isInvulnerable || this.isDead) return false;
-    const final = Math.max(0, Math.floor(dmg * (100 - weaponState.stats.bonusDefensePercent) / 100));
+    const raw = Math.max(0, Math.floor(dmg * (100 - weaponState.stats.bonusDefensePercent) / 100));
+    // 血偿护盾先吃伤害
+    const blocked = absorbShield(raw, this.shield);
+    this.shield = blocked.shield;
+    const final = blocked.damage;
+    // 替身：每层首次致命伤保留 1 血
+    if (shouldDeathSave(this.hp, final, relicState.mods.rules.has(RuleFlag.DeathSave), this.deathSaveUsed)) {
+      this.deathSaveUsed = true;
+      this.hp = 1;
+      this.invulnUntil = this.scene.time.now + CFG.player.hitInvuln;
+      this.onDeathSave?.();
+      return true;
+    }
     this.hp = Math.max(0, this.hp - final);
     this.invulnUntil = this.scene.time.now + CFG.player.hitInvuln;
     this.body.setVelocity(-Math.cos(this.facing) * 120, -Math.sin(this.facing) * 120);
     if (this.isDead) this.onDeath?.();
     return true;
+  }
+
+  /** 吸血：先补血，血偿遗物把溢出部分转为护盾 */
+  gainLifesteal(amount: number) {
+    if (amount <= 0) return;
+    const result = overflowToShield(amount, this.maxHp - this.hp, this.shield, relicState.mods.shieldCap);
+    if (result.healed > 0) this.heal(result.healed);
+    this.shield = result.shield;
   }
 
   heal(amount: number) {

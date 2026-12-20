@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { CFG } from '../config';
-import { enemyCountForLayer } from '../curves';
+import { enemyCountForWave } from '../enemyStats';
 import { gameState } from '../gameState';
 import { writeSave, setRoomCleared } from '../save';
 import { Player } from '../entities/Player';
@@ -50,6 +50,8 @@ export class GameScene extends Phaser.Scene {
   private portalActive = false;
   private portalArmed = false;
   private playerLight?: Phaser.GameObjects.PointLight;
+  /** 本层 Boss 清场的三选一是否已发放，避免重复触发 */
+  private relicRewardGiven = false;
 
   private hud!: HudView;
 
@@ -68,6 +70,7 @@ export class GameScene extends Phaser.Scene {
     setRoomCleared(this.cleared);
     this.enemies = []; this.projectiles = []; this.drops = [];
     this.enemiesToSpawn = 0; this.portalActive = false; this.portalArmed = false;
+    this.relicRewardGiven = false;
   }
 
   create() {
@@ -82,7 +85,7 @@ export class GameScene extends Phaser.Scene {
     this.hud = createHudView();
     this.hud.create(this);
 
-    this.enemiesToSpawn = this.cleared ? 0 : enemyCountForLayer(this.layer);
+    this.enemiesToSpawn = this.cleared ? 0 : enemyCountForWave(this.layer);
     this.spawnTimer = 0;
     if (this.cleared) this.openPortal();
     else this.hud.showToast(`第 ${this.layer} 层 · 敌人来袭`, P.accent);
@@ -102,20 +105,34 @@ export class GameScene extends Phaser.Scene {
 
     const params = new URLSearchParams(window.location.search);
     const ui = params.get('ui');
-    if (ui === 'inventory' || ui === 'shop') this.openOverlay(ui);
-    else if (params.get('scene') === 'pause') this.openPause();
+    if (ui === 'inventory' || ui === 'shop') {
+      this.openOverlay(ui, params.get('tab') === 'relic' ? 'relic' : undefined);
+    } else if (params.get('scene') === 'pause') this.openPause();
+    else if (params.get('scene') === 'relic') this.openRelicReward();
   }
 
-  private openOverlay(mode: 'shop' | 'inventory') {
-    if (this.scene.isActive('overlay')) return;
+  private openOverlay(mode: 'shop' | 'inventory', tab?: 'weapon' | 'relic') {
+    if (this.scene.isActive('overlay') || this.scene.isActive('relicReward')) return;
     this.scene.pause();
-    this.scene.launch('overlay', { mode });
+    this.scene.launch('overlay', { mode, tab });
   }
 
   private openPause() {
-    if (this.scene.isActive('pause')) return;
+    if (this.scene.isActive('pause') || this.scene.isActive('relicReward')) return;
     this.scene.pause();
     this.scene.launch('pause');
+  }
+
+  // ---------- 遗物奖励 ----------
+  private openRelicReward() {
+    if (this.scene.isActive('relicReward') || this.scene.isActive('overlay') || this.scene.isActive('pause')) return;
+    this.scene.pause();
+    this.scene.launch('relicReward');
+  }
+
+  /** 奖励界面关闭后回写一条 HUD 提示 */
+  showRewardToast(msg: string) {
+    this.hud.showToast(msg, P.accent);
   }
 
   // ---------- 房间 ----------
@@ -210,7 +227,7 @@ export class GameScene extends Phaser.Scene {
   private setupPlayer() {
     this.player = new Player(this, CFG.room.w / 2, CFG.room.h - 90, this.layer);
     this.playerLight = addPlayerGlow(this, this.player.x, this.player.y);
-    this.player.onAttack = (move, x, y, a, dmgMult, heavy) => this.executeMove(move, x, y, a, dmgMult, heavy);
+    this.player.onAttack = (move, x, y, a, dmgMult, heavy, rangeMult) => this.executeMove(move, x, y, a, dmgMult, heavy, rangeMult);
     this.player.onSkillQ = (def) => {
       this.hud.showToast(`${def.name}！`, def.color);
       ringEffect(this, this.player.x, this.player.y, def.color, 90);
@@ -229,6 +246,12 @@ export class GameScene extends Phaser.Scene {
       this.hud.setCharge(charging, ratio, this.player.x, this.player.y, getHeavy(weaponState.weaponType).name);
     };
     this.player.onDodge = () => burst(this, this.player.x, this.player.y, P.accent, 6);
+    this.player.onLoadoutSwap = (index) => {
+      const name = ['骑士剑', '长枪', '巨斧'][weaponState.weaponType];
+      this.hud.showToast(`套装 ${index === 0 ? 'A' : 'B'} · ${name}`, P.accent);
+    };
+    this.player.onSwapBlocked = (msg) => this.hud.showToast(msg, 0xffcc66);
+    this.player.onDeathSave = () => this.hud.showToast('替身 · 保留 1 血', 0xffcc66);
     this.player.onDeath = () => {
       this.hud.showToast('YOU DIED', 0xff4444);
       this.time.delayedCall(1200, () => { weaponState.reset(); gameState.reset(1); this.scene.restart({ layer: 1, cleared: false }); });
@@ -240,7 +263,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   // ---------- 战斗：通用招式执行 ----------
-  private executeMove(move: MoveDef, x: number, y: number, angle: number, dmgMult: number, heavy = false) {
+  private executeMove(move: MoveDef, x: number, y: number, angle: number, dmgMult: number, heavy = false, rangeMult = 1) {
     const attack = weaponState.stats.bonusAttack;
     const baseDamage = 5 + attack;
     const damage = Math.max(1, Math.round(baseDamage * move.mult * dmgMult));
@@ -252,13 +275,13 @@ export class GameScene extends Phaser.Scene {
       hit = true;
       this.player.gainTech(e.isDead ? 5 : (heavy ? 2 : 1));
       const ls = weaponState.stats.bonusLifestealPercent;
-      if (ls > 0) this.player.heal(Math.ceil(damage * ls / 100));
+      if (ls > 0) this.player.gainLifesteal(Math.ceil(damage * ls / 100));
     };
 
     if (move.shape === 'sector') {
       const arc = move.arc ?? 1.15;
       const fxPoint = handPoint(x, y, angle);
-      const fxRange = move.range + (move.fx === 'slash' ? 16 : 0);
+      const fxRange = (move.range + (move.fx === 'slash' ? 16 : 0)) * rangeMult;
       for (const e of this.enemies) {
         if (e.isDead) continue;
         const dist = Phaser.Math.Distance.Between(fxPoint.x, fxPoint.y, e.x, e.y);
@@ -274,7 +297,8 @@ export class GameScene extends Phaser.Scene {
       else slashEffect(this, fxPoint.x, fxPoint.y, angle, fxRange, arc, move.color);
     } else if (move.shape === 'line') {
       const unit = new Phaser.Math.Vector2(Math.cos(angle), Math.sin(angle));
-      const segs = move.segments ?? [{ len: move.range, width: move.width ?? 16 }];
+      const rawSegs = move.segments ?? [{ len: move.range, width: move.width ?? 16 }];
+      const segs = rawSegs.map(s => ({ len: s.len * rangeMult, width: s.width }));
       for (const e of this.enemies) {
         if (e.isDead) continue;
         const delta = new Phaser.Math.Vector2(e.x - x, e.y - y);
@@ -289,24 +313,25 @@ export class GameScene extends Phaser.Scene {
       }
       if (move.fx === 'crack') {
         for (const seg of segs) crackEffect(this, x, y, angle, seg.len, move.color);
-      } else beamEffect(this, x, y, angle, move.range, move.width ?? 16, move.color);
+      } else beamEffect(this, x, y, angle, move.range * rangeMult, move.width ?? 16, move.color);
       if (move.kind === MoveKind.CrackGround && this.time.now < weaponState.extraCrackUntil) {
-        crackEffect(this, x, y, angle, move.range + 30, move.color);
+        crackEffect(this, x, y, angle, (move.range + 30) * rangeMult, move.color);
       }
     } else if (move.shape === 'circle') {
+      const radius = move.range * rangeMult;
       for (const e of this.enemies) {
         if (e.isDead) continue;
-        if (Phaser.Math.Distance.Between(x, y, e.x, e.y) <= move.range + (e.isBoss ? 12 : 5)) damageEnemy(e);
+        if (Phaser.Math.Distance.Between(x, y, e.x, e.y) <= radius + (e.isBoss ? 12 : 5)) damageEnemy(e);
       }
-      if (move.fx === 'fall' && move.range > 0) fallEffect(this, x, y, move.color, move.range);
-      else ringEffect(this, x, y, move.color, move.range * 2);
+      if (move.fx === 'fall' && move.range > 0) fallEffect(this, x, y, move.color, radius);
+      else ringEffect(this, x, y, move.color, radius * 2);
     } else if (move.shape === 'multi') {
       const hits = move.hits ?? 3;
       if (move.fx === 'thrust') {
         const hp = handPoint(x, y, angle);
         const ux = Math.cos(angle), uy = Math.sin(angle);
         const step = 26;
-        const segLen = move.range * 1.8;
+        const segLen = move.range * 1.8 * rangeMult;
         const spread = 0.4;
         for (let i = 0; i < hits; i++) {
           const a = angle + Phaser.Math.FloatBetween(-spread, spread);
@@ -328,7 +353,7 @@ export class GameScene extends Phaser.Scene {
           for (const e of this.enemies) {
             if (e.isDead) continue;
             const dist = Phaser.Math.Distance.Between(x, y, e.x, e.y);
-            if (dist > move.range + (e.isBoss ? 12 : 5)) continue;
+            if (dist > move.range * rangeMult + (e.isBoss ? 12 : 5)) continue;
             const ea = Phaser.Math.Angle.Between(x, y, e.x, e.y);
             if (Math.abs(Phaser.Math.Angle.Wrap(ea - a)) < 0.45) damageEnemy(e);
           }
@@ -445,7 +470,7 @@ export class GameScene extends Phaser.Scene {
       const x = isBossWave ? CFG.room.w / 2 : 60 + Math.random() * (CFG.room.w - 120);
       const y = isBossWave ? 72 : 60 + Math.random() * (CFG.room.h - 120);
       const kind = isBossWave ? 'boss' : (['melee', 'archer', 'bomber'] as const)[Math.floor(Math.random() * 3)];
-      const e = new Enemy(this, x, y, kind);
+      const e = new Enemy(this, x, y, kind, this.layer);
       e.onShoot = (ex, ey, a, s, d, k) => this.spawnProjectile(ex, ey, a, s, d, k);
       e.onBomb = (bx, by, d) => this.spawnBombWarning(bx, by, d);
       e.onSlamHit = (ex, ey, r, d) => { if (Phaser.Math.Distance.Between(ex, ey, this.player.x, this.player.y) < r) this.player.takeDamage(d); };
@@ -508,6 +533,11 @@ export class GameScene extends Phaser.Scene {
       setRoomCleared(true);
       this.openPortal();
       writeSave();
+      // 每 3 层 Boss 清场必出遗物三选一
+      if (this.layer % 3 === 0 && !this.relicRewardGiven) {
+        this.relicRewardGiven = true;
+        this.time.delayedCall(420, () => this.openRelicReward());
+      }
     }
     if (this.portalActive && this.portal) {
       const dist = Phaser.Math.Distance.Between(this.portal.x, this.portal.y, this.player.x, this.player.y);
@@ -521,11 +551,13 @@ export class GameScene extends Phaser.Scene {
     this.hud.draw({
       hp: this.player.hp,
       maxHp: this.player.maxHp,
+      shield: this.player.shield,
       energy: this.player.energy,
       maxEnergy: this.player.maxEnergy,
       gold: this.player.gold,
       layer: this.layer,
       weaponType: weaponState.weaponType,
+      loadout: weaponState.loadoutIndex,
       stats: weaponState.stats,
       enemies: this.enemies,
       enemiesToSpawn: this.enemiesToSpawn,

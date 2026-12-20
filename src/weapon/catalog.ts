@@ -88,10 +88,10 @@ export function rollPart(slot: PartSlot, weapon: WeaponType, layer: number, rng:
 }
 
 /** 生成一把初始武器：四部位齐全、无词条(0)、无宝石槽 */
-export function makeInitialWeapon(): PartInstance[] {
+export function makeInitialWeapon(weapon: WeaponType = WeaponType.KnightSword): PartInstance[] {
   return PART_SLOTS.map((slot) => ({
     id: nextId++,
-    weapon: WeaponType.KnightSword,
+    weapon,
     slot,
     statValue: 0,
     socketCount: 0,

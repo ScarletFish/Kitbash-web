@@ -16,6 +16,9 @@ test('初始状态：四部位非空，两个背包为空', () => {
   const inv = fresh();
   assert.equal(inv.equipped.length, 4);
   assert.ok(inv.equipped.every(p => p && p.isInitial));
+  assert.equal(inv.loadouts.length, 2);
+  assert.equal(inv.loadouts[0][S.Head].weapon, W.KnightSword);
+  assert.equal(inv.loadouts[1][S.Head].weapon, W.Spear);
   assert.equal(inv.parts.length, PART_BAG_SIZE);
   assert.equal(inv.gems.length, GEM_BAG_SIZE);
   assert.ok(inv.parts.every(p => p === null));

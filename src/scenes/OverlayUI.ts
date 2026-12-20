@@ -4,7 +4,16 @@ import { gameState } from '../gameState';
 import { hex } from '../palette';
 import { pixelText } from '../textures';
 import { weaponState } from '../weapon/state';
-import { PART_BAG_SIZE, GEM_BAG_SIZE } from '../weapon/inventoryModel';
+import { relicState } from '../relic/state';
+import { relicDef } from '../relic/catalog';
+import {
+  BOARD_COLS, BOARD_ROWS, RELIC_SIZE_NAMES, RELIC_TAG_NAMES,
+  type RelicId,
+} from '../relic/types';
+import { sameTagNeighborCount, cellsOf } from '../relic/board';
+import { RelicBoardPanel, RelicDragController, TAG_COLORS } from '../ui/RelicBoardView';
+import { PART_BAG_SIZE, GEM_BAG_SIZE, LOADOUT_COUNT } from '../weapon/inventoryModel';
+import { calculateStats, currentWeaponType } from '../weapon/runtime';
 import {
   PART_SLOTS, SLOT_NAMES, WEAPON_NAMES, GEM_NAMES,
   type PartInstance, type GemType, type PartSlot, type WeaponStats, GemType as G,
@@ -45,11 +54,16 @@ const GEM_COLORS: Record<number, number> = {
 };
 export class OverlayUI extends Phaser.Scene {
   private mode: 'inventory' | 'shop' = 'inventory';
+  private tab: 'weapon' | 'relic' = 'weapon';
   private root!: Phaser.GameObjects.Container;
   private goldText?: Phaser.GameObjects.BitmapText;
   private pick: Pick = null;
+  /** 遗物页签：拖拽控制器（场景级，UI 重建后通过 setPanel 热重接） */
+  private relicController?: RelicDragController;
+  private dragHint?: Phaser.GameObjects.BitmapText;
   private partPage = 0;
   private gemPage = 0;
+  private editLoadout = 0;
   private shopGoods: ShopItem[] = [];
   private refreshCount = 0;
   private goodsLayer?: Phaser.GameObjects.Container;
@@ -67,13 +81,15 @@ export class OverlayUI extends Phaser.Scene {
     }
   }
 
-  init(data: { mode?: 'inventory' | 'shop' }) {
+  init(data: { mode?: 'inventory' | 'shop'; tab?: 'weapon' | 'relic' }) {
     this.unsubs.forEach(fn => fn());
     this.unsubs = [];
     this.mode = data?.mode ?? 'inventory';
+    this.tab = data?.tab === 'relic' ? 'relic' : 'weapon';
     this.pick = null;
     this.partPage = 0;
     this.gemPage = 0;
+    this.editLoadout = weaponState.inv.activeLoadout;
     this.layers = [];
     this.tooltip = undefined;
     this.floatingTip = undefined;
@@ -87,10 +103,23 @@ export class OverlayUI extends Phaser.Scene {
   create() {
     const shade = this.add.rectangle(0, 0, CFG.view.w, CFG.view.h, 0x000000, 0.75).setOrigin(0).setInteractive();
     shade.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      if (this.relicController?.active()) { this.relicController.onOutsidePress(p); return; }
       if (p.rightButtonDown()) this.rightClick(() => {});
     });
 
     this.root = this.add.container(CFG.view.w / 2, CFG.view.h / 2);
+
+    this.relicController = new RelicDragController(this, {
+      getPlaced: () => relicState.placed,
+      commit: (id, x, y, w, h, from) => {
+        if (from === 'board') relicState.move(id, x, y, w, h);
+        else relicState.place(id, x, y, w, h);
+      },
+      onDragOut: (id) => relicState.remove(id),
+      onRelicClick: (id) => relicState.remove(id),
+      onInvalidDrop: () => this.showFloatingTip('放不下 · 换一格或 R 换朝向', -INV_H / 2 + 34, hex(P.hp)),
+      onStateChange: () => this.updateRelicHint(),
+    });
 
     if (this.mode === 'inventory') this.buildWeaponUI();
     else this.buildShop();
@@ -102,15 +131,25 @@ export class OverlayUI extends Phaser.Scene {
       this.unsubs = [];
     });
 
-    this.input.keyboard?.on('keydown-ESC', () => this.close());
+    this.input.keyboard?.on('keydown-ESC', () => {
+      if (this.relicController?.active()) { this.relicController.cancel(); return; }
+      this.close();
+    });
     this.input.keyboard?.on('keydown-B', () => this.close());
     this.input.keyboard?.on('keydown-I', () => this.close());
+    this.input.keyboard?.on('keydown-R', () => {
+      if (this.mode === 'inventory' && this.tab === 'relic') this.relicController?.rotate();
+    });
 
 
-    // 滚轮翻页：指针落在部件区或宝石区时，对该区翻页
+    // 滚轮：遗物页签持有 1×2 时换朝向；指针落在部件区或宝石区时对该区翻页
     if (this.mode === 'inventory') {
       this.input.on('wheel', (pointer: Phaser.Input.Pointer, _o: unknown, _dx: number, dy: number) => {
         if (this.scene.isPaused()) return;
+        if (this.tab === 'relic') {
+          if (dy !== 0) this.relicController?.rotate();
+          return;
+        }
         const lx = pointer.x - CFG.view.w / 2;
         const ly = pointer.y - CFG.view.h / 2;
         const dir = dy > 0 ? 1 : -1;
@@ -131,6 +170,10 @@ export class OverlayUI extends Phaser.Scene {
   }
 
   private rightClick(action: () => void) {
+    if (this.relicController?.active()) {
+      this.relicController.cancel();
+      return;
+    }
     if (this.pick) {
       this.pick = null;
       this.queueRefresh();
@@ -154,8 +197,12 @@ export class OverlayUI extends Phaser.Scene {
     this.layers = [];
     this.goodsLayer = undefined;
     this.goldText = undefined;
+    this.dragHint = undefined;
     if (this.mode === 'inventory') this.buildWeaponUI();
-    else this.buildShop();
+    else {
+      this.relicController?.setPanel(null);
+      this.buildShop();
+    }
   }
 
   private track<T extends Phaser.GameObjects.GameObject>(o: T): T {
@@ -166,7 +213,10 @@ export class OverlayUI extends Phaser.Scene {
 
   private showTooltip(lines: string[], pointer: Phaser.Input.Pointer) {
     this.hideTooltip();
-    const w = 196;
+    const texts = lines.map((line, i) =>
+      pixelText(this, 0, 0, line, 16, i === 0 ? hex(P.accent) : hex(P.textBody)));
+    // 盒宽随最长一行自适应，避免长行出框
+    const w = Math.max(140, ...texts.map(t => t.width)) + 16;
     const h = 14 + lines.length * 18;
     const x = Phaser.Math.Clamp(pointer.x + 14, 6, CFG.view.w - w - 6);
     const y = Phaser.Math.Clamp(pointer.y + 14, 6, CFG.view.h - h - 6);
@@ -177,8 +227,9 @@ export class OverlayUI extends Phaser.Scene {
     g.lineStyle(1, P.accent, 0.85);
     g.strokeRoundedRect(x, y, w, h, 4);
     items.push(g);
-    lines.forEach((line, i) => {
-      items.push(pixelText(this, x + 8, y + 7 + i * 18, line, 16, i === 0 ? hex(P.accent) : hex(P.textBody)));
+    texts.forEach((t, i) => {
+      t.setPosition(x + 8, y + 7 + i * 18);
+      items.push(t);
     });
     this.tooltip = this.add.container(0, 0, items).setDepth(1000);
   }
@@ -188,13 +239,13 @@ export class OverlayUI extends Phaser.Scene {
     this.tooltip = undefined;
   }
 
-  private partTooltip(part: PartInstance, equipped: boolean): string[] {
+  private partTooltip(part: PartInstance, equipped: boolean, takeBack = false): string[] {
     const gems = part.gems.filter(g => g != null).map(g => GEM_NAMES[g as GemType]).join('·');
     const lines = [
       `${SLOT_NAMES[part.slot]} · ${WEAPON_NAMES[part.weapon]}`,
       `${STAT_NAMES[part.slot]} +${part.statValue}${part.slot >= 2 ? '%' : ''}`,
       `宝石槽 ${part.socketCount}/4`,
-      gems ? `镶嵌 ${gems}` : (equipped ? '点击部位换部件' : '点击部位装备'),
+      gems ? `镶嵌 ${gems}` : (equipped ? (takeBack ? '点击取回背包' : '点击部位换部件') : '点击部位装备'),
     ];
     if (!equipped) lines.push(`右键卖出  ◆${partSellValue(part)}`);
     return lines;
@@ -205,10 +256,7 @@ export class OverlayUI extends Phaser.Scene {
   }
 
   private buildWeaponUI() {
-    const inv = weaponState.inv;
-    const s = weaponState.stats;
-    const W = 600, H = 340;
-
+    const W = INV_W, H = INV_H;
     const panel = this.add.graphics();
     panel.fillStyle(P.panel, 0.98);
     panel.fillRoundedRect(-W / 2, -H / 2, W, H, 8);
@@ -218,9 +266,48 @@ export class OverlayUI extends Phaser.Scene {
     panel.fillRoundedRect(-W / 2, -H / 2, W, 4, 2);
     this.root.add(panel);
 
-    this.root.add(pixelText(this, -W / 2 + 16, -H / 2 + 12, '杀戮拼装  /  武器与背包', 16, hex(P.accent)));
+    this.drawModeTabs(-W / 2 + 16, -H / 2 + 9);
     this.goldText = pixelText(this, W / 2 - 16, -H / 2 + 14, `◆${gameState.gold}`, 16, hex(P.gold)).setOrigin(1, 0);
     this.root.add(this.goldText);
+
+    if (this.tab === 'weapon') this.buildWeaponTab(W, H);
+    else this.buildRelicTab(W, H);
+  }
+
+  /** 顶级页签：武器 / 遗物 */
+  private drawModeTabs(x: number, y: number) {
+    const tabW = 72, tabH = 20, gap = 6;
+    const tabs = [
+      { key: 'weapon', label: '武器' },
+      { key: 'relic', label: '遗物' },
+    ] as const;
+    tabs.forEach((t, i) => {
+      const tx = x + i * (tabW + gap);
+      const active = this.tab === t.key;
+      const g = this.track(this.add.graphics());
+      g.fillStyle(active ? P.slotSelected : P.panelAlt, 1);
+      g.fillRoundedRect(tx, y, tabW, tabH, 4);
+      g.lineStyle(active ? 2 : 1, active ? P.accent : P.border, 1);
+      g.strokeRoundedRect(tx, y, tabW, tabH, 4);
+      this.track(pixelText(this, tx + tabW / 2, y + 3, t.label, 16, hex(active ? P.accent : P.textMuted)).setOrigin(0.5, 0));
+      const zone = this.track(this.add.zone(tx + tabW / 2, y + tabH / 2, tabW, tabH).setInteractive({ useHandCursor: true }));
+      zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        p.event.stopPropagation();
+        this.relicController?.abandon();
+        this.tab = t.key;
+        this.pick = null;
+        this.queueRefresh();
+      });
+    });
+  }
+
+  private buildWeaponTab(W: number, H: number) {
+    this.relicController?.setPanel(null);
+    this.dragHint = undefined;
+    const inv = weaponState.inv;
+    const targetSet = inv.loadoutAt(this.editLoadout);
+    const s = calculateStats(targetSet);
+    this.drawLoadoutTabs(-W / 2 + 172, -H / 2 + 9);
 
     const leftX = -W / 2 + 16;
     const rightX = leftX + 262;
@@ -231,19 +318,160 @@ export class OverlayUI extends Phaser.Scene {
     this.track(pixelText(this, leftX, GEM_LABEL_Y, `宝石包 ${this.gemPage + 1}/${GEM_PAGES}`, 16, hex(P.textMuted)));
     this.drawGemBag(leftX, GEM_GRID_Y, inv.gems);
 
-    this.track(pixelText(this, rightX, contentTop, '武器预览', 16, hex(P.textMuted)));
+    const editingActive = this.editLoadout === inv.activeLoadout;
+    this.track(pixelText(this, rightX, contentTop, `套装${this.editLoadout === 0 ? 'A' : 'B'} · ${editingActive ? '生效中' : '待命'}`, 16, hex(P.textMuted)));
     this.drawWeaponPreview(rightX, contentTop + 20);
-    this.drawStatsSidebar(rightX + 206, contentTop + 20, s);
+    this.drawStatsSidebar(rightX + 206, contentTop + 20, s, currentWeaponType(targetSet));
 
     const hint = this.track(pixelText(this, 0, H / 2 - 18,
-      this.pick ? '已选中 · 点击目标部位/槽位放置，右键取消' : '点部件→点部位装备 · 点宝石→点槽位镶嵌 · 右键卖出 · ESC 关闭',
+      this.pick ? '已选中 · 点击目标部位/槽位放置，右键取消'
+        : (editingActive
+          ? '点部件→点部位装备 · 点宝石→点槽位镶嵌 · 右键卖出 · ESC 关闭'
+          : '未生效套装 · 点部件取回背包 · 点宝石→点槽位镶嵌'),
       16, hex(P.textDim)));
     hint.setOrigin(0.5);
     if (this.pick) hint.setTint(Phaser.Display.Color.HexStringToColor(hex(P.accent)).color);
   }
 
+  // ---------- 遗物页签 ----------
+
+  private buildRelicTab(W: number, H: number) {
+    const leftX = -W / 2 + 20;
+    const boardTop = CONTENT_TOP + 22;
+    const pairs = this.adjacencyPairs();
+    this.track(pixelText(this, leftX, CONTENT_TOP,
+      `遗物拼板 · 占用 ${relicState.usedCells}/${BOARD_COLS * BOARD_ROWS}`
+      + (pairs > 0 ? ` · 邻接 ${pairs} 对` : ''),
+      16, hex(pairs > 0 ? P.gold : P.textMuted)));
+
+    const panel = new RelicBoardPanel(this, this.root, {
+      x: leftX, y: boardTop, cell: 50, gap: 2,
+      placed: relicState.placed,
+      controller: this.relicController!,
+      onRelicHover: (r, p) => this.showTooltip(this.relicTooltip(r.id, true), p),
+      onRelicOut: () => this.hideTooltip(),
+    });
+    this.relicController!.setPanel(panel);
+
+    const rightX = leftX + 230;
+    this.track(pixelText(this, rightX, CONTENT_TOP, `待放置 ${relicState.stash.length}`, 16, hex(P.textMuted)));
+    this.drawStashGrid(rightX, CONTENT_TOP + 20);
+
+    this.dragHint = this.track(pixelText(this, 0, H / 2 - 18, '', 16, hex(P.textDim)).setOrigin(0.5));
+    this.updateRelicHint();
+  }
+
+  /** 同 tag 邻接对数（每对互相计数一次，三角链计 2 对） */
+  private adjacencyPairs(): number {
+    const placed = relicState.placed;
+    let n = 0;
+    for (let i = 0; i < placed.length; i++) {
+      if (sameTagNeighborCount(placed, i) > 0) n++;
+    }
+    return Math.floor(n / 2);
+  }
+
+  /** 待放置栏：迷你卡片网格（形状缩略 + 名称 + tag），整卡可拖拽 / 点选 */
+  private drawStashGrid(x: number, y: number) {
+    const cardW = 150, cardH = 40, gapX = 8, gapY = 3;
+    const maxCards = 10;
+    relicState.stash.slice(0, maxCards).forEach((id, i) => {
+      const col = i % 2, row = Math.floor(i / 2);
+      this.drawStashCard(x + col * (cardW + gapX), y + row * (cardH + gapY), cardW, cardH, id);
+    });
+    if (relicState.stash.length > maxCards) {
+      this.track(pixelText(this, x, y + Math.ceil(maxCards / 2) * (cardH + gapY) + 2,
+        `…还有 ${relicState.stash.length - maxCards} 件，先放置几件`, 16, hex(P.textDim)));
+    }
+  }
+
+  private drawStashCard(x: number, y: number, w: number, h: number, id: RelicId) {
+    const d = relicDef(id);
+    const orient = this.relicController!.orientFor(id);
+    const mini = 9, miniGap = 1;
+    const gridW = orient.w * (mini + miniGap) - miniGap;
+    const gridH = orient.h * (mini + miniGap) - miniGap;
+    const g = this.track(this.add.graphics());
+    g.fillStyle(P.panelAlt, 0.9);
+    g.fillRoundedRect(x, y, w, h, 4);
+    g.lineStyle(1, P.border, 0.9);
+    g.strokeRoundedRect(x, y, w, h, 4);
+    g.fillStyle(TAG_COLORS[d.tag], 0.95);
+    g.fillRect(x + w - 4, y + 4, 3, h - 8);
+    for (const c of cellsOf({ x: 0, y: 0, ...orient })) {
+      g.fillStyle(P.accent, 0.85);
+      g.fillRoundedRect(
+        x + 9 + c.x * (mini + miniGap),
+        y + (h - gridH) / 2 + c.y * (mini + miniGap),
+        mini, mini, 2,
+      );
+    }
+    const textX = x + 9 + gridW + 9;
+    this.track(pixelText(this, textX, y + 5, d.name, 16, hex(P.text)));
+    this.track(pixelText(this, textX, y + 21, `${RELIC_SIZE_NAMES[d.size]} · ${RELIC_TAG_NAMES[d.tag]}`, 16, hex(P.textMuted)));
+
+    const zone = this.track(this.add.zone(x + w / 2, y + h / 2, w, h).setInteractive({ useHandCursor: true }));
+    zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
+      p.event.stopPropagation();
+      if (p.rightButtonDown()) { this.relicController!.cancel(); return; }
+      this.relicController!.beginFromStash(id, p);
+    });
+    zone.on('pointerover', (p: Phaser.Input.Pointer) => {
+      if (!this.relicController!.active()) this.showTooltip(this.relicTooltip(id, false), p);
+    });
+    zone.on('pointerout', () => this.hideTooltip());
+  }
+
+  private relicTooltip(id: RelicId, placed: boolean): string[] {
+    const d = relicDef(id);
+    return [
+      d.name,
+      `${RELIC_SIZE_NAMES[d.size]} · ${RELIC_TAG_NAMES[d.tag]}`,
+      d.effect,
+      placed ? '按住拖动换位 · 单击取出' : '按住拖到拼板 · 单击跟随放置',
+    ];
+  }
+
+  /** 底部提示随拖拽状态刷新 */
+  private updateRelicHint() {
+    if (!this.dragHint?.active) return;
+    const holding = this.relicController?.active() ?? false;
+    this.dragHint.setText(holding
+      ? '松手落位 · R / 滚轮换朝向 · 右键取消 · 拖出拼板收进待放置栏'
+      : '按住拖动落位或换位 · 点待放置卡跟随放置 · 拖出拼板收进待放置栏 · ESC 关闭');
+    this.dragHint.setTint(Phaser.Display.Color.HexStringToColor(hex(holding ? P.accent : P.textDim)).color);
+  }
+
+  /** 套装页签：左侧小色条标记当前生效套装 */
+  private drawLoadoutTabs(x: number, y: number) {
+    const tabW = 72, tabH = 20, gap = 6;
+    for (let i = 0; i < LOADOUT_COUNT; i++) {
+      const tx = x + i * (tabW + gap);
+      const editing = this.editLoadout === i;
+      const active = weaponState.inv.activeLoadout === i;
+      const g = this.track(this.add.graphics());
+      g.fillStyle(editing ? P.slotSelected : P.panelAlt, 1);
+      g.fillRoundedRect(tx, y, tabW, tabH, 4);
+      g.lineStyle(editing ? 2 : 1, editing ? P.accent : P.border, 1);
+      g.strokeRoundedRect(tx, y, tabW, tabH, 4);
+      if (active) {
+        g.fillStyle(P.accent, 1);
+        g.fillRoundedRect(tx + 3, y + 3, 4, tabH - 6, 2);
+      }
+      this.track(pixelText(this, tx + 13, y + 3, `套装${i === 0 ? 'A' : 'B'}`, 16, hex(editing ? P.accent : P.textMuted)));
+      const zone = this.track(this.add.zone(tx + tabW / 2, y + tabH / 2, tabW, tabH).setInteractive({ useHandCursor: true }));
+      zone.on('pointerdown', (p: Phaser.Input.Pointer) => {
+        p.event.stopPropagation();
+        this.editLoadout = i;
+        this.pick = null;
+        this.queueRefresh();
+      });
+    }
+  }
+
   private drawWeaponPreview(x: number, y: number) {
     const inv = weaponState.inv;
+    const set = inv.loadoutAt(this.editLoadout);
     const rowH = 60, gap = 2, rowW = 194;
     const rowY = (i: number) => y + i * (rowH + gap);
     const isTarget = (slot: PartSlot) =>
@@ -258,20 +486,35 @@ export class OverlayUI extends Phaser.Scene {
 
     // 每个格子以剪影风显示该部位真实的部件贴图（可混搭不同武器类型）
     PART_SLOTS.forEach((slot, i) => {
-      const part = inv.equipped[slot];
+      const part = set[slot];
+      if (!part) return;
       const silhouette = this.track(this.add.image(x + 135, rowY(i) + rowH / 2, partTexKey(part.weapon, slot, 34)));
       silhouette.setTint(P.accent).setAlpha(0.28).setScale(1.45);
     });
 
     PART_SLOTS.forEach((slot, i) => {
       const ry = rowY(i);
-      const part = inv.equipped[slot];
+      const part = set[slot];
       const target = isTarget(slot);
       const border = this.track(this.add.graphics());
       border.lineStyle(target ? 2 : 1, target ? P.accent : P.border, 1);
       border.strokeRoundedRect(x, ry, rowW, rowH, 4);
 
       this.track(pixelText(this, x + 6, ry + 6, SLOT_NAMES[slot], 16, hex(P.accent)));
+      if (!part) {
+        this.track(pixelText(this, x + 32, ry + 24, '空部位', 16, hex(P.textDim)));
+        const emptyZone = this.track(this.add.zone(x + 98, ry + rowH / 2, 136, rowH).setInteractive({ useHandCursor: true }));
+        emptyZone.on('pointerdown', (p: Phaser.Input.Pointer) => {
+          p.event.stopPropagation();
+          if (p.rightButtonDown()) this.rightClick(() => {});
+          else this.onEquipClick(slot);
+        });
+        emptyZone.on('pointerover', (p: Phaser.Input.Pointer) =>
+          this.showTooltip(['空部位', '从背包点部件后放到这里'], p));
+        emptyZone.on('pointerout', () => this.hideTooltip());
+        return;
+      }
+
       this.track(pixelText(this, x + 32, ry + 6, WEAPON_NAMES[part.weapon], 16, hex(P.text)));
       this.track(pixelText(this, x + 32, ry + 28, `${STAT_NAMES[slot]}+${part.statValue}${slot >= 2 ? '%' : ''}`, 16, hex(P.textMuted)));
 
@@ -304,7 +547,8 @@ export class OverlayUI extends Phaser.Scene {
         if (p.rightButtonDown()) this.rightClick(() => {});
         else this.onEquipClick(slot);
       });
-      zone.on('pointerover', (p: Phaser.Input.Pointer) => this.showTooltip(this.partTooltip(part, true), p));
+      zone.on('pointerover', (p: Phaser.Input.Pointer) =>
+        this.showTooltip(this.partTooltip(part, true, this.editLoadout !== inv.activeLoadout), p));
       zone.on('pointerout', () => this.hideTooltip());
     });
   }
@@ -318,7 +562,7 @@ export class OverlayUI extends Phaser.Scene {
     lock.fillRect(gx + 2, gy + 7, 10, 6);
   }
 
-  private drawStatsSidebar(x: number, y: number, s: WeaponStats) {
+  private drawStatsSidebar(x: number, y: number, s: WeaponStats, weaponType: number) {
     const w = 104, h = 246;
     const box = this.track(this.add.graphics());
     box.fillStyle(P.panelAlt, 1);
@@ -328,10 +572,14 @@ export class OverlayUI extends Phaser.Scene {
 
     this.track(pixelText(this, x + 7, y + 7, '属性', 16, hex(P.accent)));
 
+    const editingActive = this.editLoadout === weaponState.inv.activeLoadout;
+    const hpMax = CFG.player.hpMax + s.bonusHealth;
     const rows = [
       {
-        label: '生命', value: `${gameState.maxHp}`, hot: s.bonusHealth > 0,
-        tip: ['生命上限', `当前 ${gameState.hp}/${gameState.maxHp}`, `基础 20，加成 +${s.bonusHealth}`, '归零即死亡'],
+        label: '生命', value: `${hpMax}`, hot: s.bonusHealth > 0,
+        tip: editingActive
+          ? ['生命上限', `当前 ${gameState.hp}/${gameState.maxHp}`, `基础 ${CFG.player.hpMax}，加成 +${s.bonusHealth}`, '归零即死亡']
+          : ['生命上限', `切换后 ${hpMax}`, `基础 ${CFG.player.hpMax}，加成 +${s.bonusHealth}`, '切换时血量压到新上限'],
       },
       {
         label: '技力', value: `${gameState.maxEnergy}`, hot: false,
@@ -373,10 +621,10 @@ export class OverlayUI extends Phaser.Scene {
     box.lineStyle(1, P.accent, 0.32);
     box.lineBetween(x + 7, dividerY, x + w - 7, dividerY);
 
-    const basic = getBasic(weaponState.weaponType);
-    const heavy = getHeavy(weaponState.weaponType);
-    const q = getQ(weaponState.weaponType);
-    const e = getE(weaponState.weaponType);
+    const basic = getBasic(weaponType);
+    const heavy = getHeavy(weaponType);
+    const q = getQ(weaponType);
+    const e = getE(weaponType);
     this.track(pixelText(this, x + 7, dividerY + 4, '招式', 16, hex(P.accent)));
     [basic.name, heavy.name, q.name, e.name].forEach((name, i) => {
       this.track(pixelText(this, x + 7, dividerY + 20 + i * 18, name, 16, hex(P.textMuted)));
@@ -447,14 +695,18 @@ export class OverlayUI extends Phaser.Scene {
 
   private onEquipClick(slot: PartSlot) {
     const inv = weaponState.inv;
+    const target = this.editLoadout;
     if (this.pick?.kind === 'partBag') {
-      inv.equipPart(this.pick.index, slot);
+      inv.equipPart(this.pick.index, slot, target);
       this.pick = null;
       weaponState.recalc();
     } else if (this.pick?.kind === 'gemBag') {
-      const part = inv.equipped[slot];
-      const empty = part.gems.findIndex((g, i) => i < part.socketCount && g == null);
-      if (empty >= 0) { inv.socketGem(this.pick.index, slot, empty); this.pick = null; weaponState.recalc(); }
+      const part = inv.loadoutAt(target)[slot];
+      const empty = part ? part.gems.findIndex((g, i) => i < part.socketCount && g == null) : -1;
+      if (empty >= 0) { inv.socketGem(this.pick.index, slot, empty, target); this.pick = null; weaponState.recalc(); }
+    } else if (target !== inv.activeLoadout) {
+      // 未生效套装：点击部位把部件取回背包
+      if (inv.takeFromLoadout(target, slot)) weaponState.recalc();
     } else {
       this.pick = { kind: 'equipped', slot };
     }
@@ -463,14 +715,22 @@ export class OverlayUI extends Phaser.Scene {
 
   private onSocketClick(slot: PartSlot, socket: number) {
     const inv = weaponState.inv;
+    const target = this.editLoadout;
     if (this.pick?.kind === 'gemBag') {
-      if (inv.socketGem(this.pick.index, slot, socket)) {
+      if (inv.socketGem(this.pick.index, slot, socket, target)) {
         this.pick = null;
         weaponState.recalc();
       }
     } else if (this.pick == null) {
-      inv.unsocketGem(slot, socket);
-      weaponState.recalc();
+      if (inv.unsocketGem(slot, socket, target)) {
+        // 碎料回收：拆下宝石返还金币
+        const refund = relicState.mods.gemUnsocketGold;
+        if (refund > 0) {
+          gameState.gold += refund;
+          this.showFloatingTip(`拆下宝石  ◆+${refund}`, -INV_H / 2 + 34, hex(P.gold));
+        }
+        weaponState.recalc();
+      }
     }
     this.queueRefresh();
   }
@@ -517,8 +777,8 @@ export class OverlayUI extends Phaser.Scene {
     this.goldText = pixelText(this, W / 2 - 128, -H / 2 + 19, `◆${gameState.gold}`, 16, hex(P.gold)).setOrigin(1, 0.5);
     this.root.add(this.goldText);
 
-    // 刷新按钮：价格随刷新次数递增
-    const rfCost = refreshCost(this.refreshCount);
+    // 刷新按钮：价格随刷新次数递增，金匠遗物可下调
+    const rfCost = refreshCost(this.refreshCount, relicState.mods.refreshCostDelta);
     const rfBtn = this.add.graphics();
     rfBtn.fillStyle(0x6a4a2a, 1); rfBtn.fillRoundedRect(W / 2 - 116, -H / 2 + 8, 100, 22, 4);
     this.root.add(rfBtn);
@@ -593,6 +853,7 @@ export class OverlayUI extends Phaser.Scene {
   }
 
   private close() {
+    this.relicController?.abandon();
     this.unsubs.forEach(fn => fn());
     this.unsubs = [];
     this.hideTooltip();

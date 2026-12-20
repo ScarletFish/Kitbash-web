@@ -4,6 +4,7 @@ import { HelpScene } from './scenes/HelpScene';
 import { GameScene } from './scenes/GameScene';
 import { OverlayUI } from './scenes/OverlayUI';
 import { PauseScene } from './scenes/PauseScene';
+import { RelicRewardScene } from './scenes/RelicRewardScene';
 import { CFG } from './config';
 import { initAutoSave } from './save';
 
@@ -30,7 +31,7 @@ new Phaser.Game({
     width: CFG.view.w,
     height: CFG.view.h,
   },
-  scene: [MenuScene, HelpScene, GameScene, OverlayUI, PauseScene],
+  scene: [MenuScene, HelpScene, GameScene, OverlayUI, PauseScene, RelicRewardScene],
 });
 
 initAutoSave();
